@@ -1,0 +1,359 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "ningmeiwang/moonqp"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn build_kkt_upper(CscMatrix, CscMatrix, Double, Array[Double]) -> (CscMatrix, Array[Int32])
+
+pub fn compute_efficient_frontier(Array[Double], Array[Array[Double]], Array[Double], max_weight? : Double, config? : QpConfig) -> Array[PortfolioResult]
+
+pub fn compute_ruiz_scaling(CscMatrix, Array[Double], CscMatrix, Array[Double], Array[Double], iters? : Int32) -> RuizScaling
+
+pub fn eval_svm_kernel(SvmKernel, Array[Double], Array[Double]) -> Double
+
+pub fn fit_svm_dual(Array[Array[Double]], Array[Double], c_penalty? : Double, kernel? : SvmKernel, config? : QpConfig) -> SvmModel
+
+pub fn is_neg_inf(Double) -> Bool
+
+pub fn is_pos_inf(Double) -> Bool
+
+pub fn is_symmetric_psd(CscMatrix, tol? : Double) -> Bool
+
+pub let neg_inf : Double
+
+pub fn parse_qps(String) -> Result[QpModel, String]
+
+pub fn polish_solution(CanonicalQp, Array[Double], Array[Double], refine_steps? : Int32) -> (Array[Double], Array[Double], Bool)
+
+pub let pos_inf : Double
+
+pub fn simulate_mpc_closed_loop(MpcSpec, Int32, config? : QpConfig) -> Array[(Array[Double], Array[Double])]
+
+pub fn solve_lasso_qp(Array[Array[Double]], Array[Double], Double, lb? : Double, ub? : Double, config? : QpConfig) -> RegressionResult
+
+pub fn solve_lti_mpc(MpcSpec, config? : QpConfig) -> MpcResult
+
+pub fn solve_markowitz_portfolio(Array[Double], Array[Array[Double]], risk_aversion? : Double, min_return? : Double, max_weight? : Double, allow_short? : Bool, config? : QpConfig) -> PortfolioResult
+
+pub fn solve_nnls(Array[Array[Double]], Array[Double], l2_reg? : Double, upper_bound? : Double, config? : QpConfig) -> RegressionResult
+
+pub fn solve_qp(QpModel, config? : QpConfig) -> QpSolution
+
+pub fn vec_dot(Array[Double], Array[Double]) -> Double
+
+pub fn vec_inf_norm(Array[Double]) -> Double
+
+pub fn verify_primal_infeasible_cert(QpModel, Array[Double], tol? : Double) -> PrimalInfeasibilityReport
+
+pub fn verify_qp(QpModel, QpSolution, tol? : Double) -> KktVerificationReport
+
+pub fn verify_unbounded_cert(QpModel, Array[Double], anchor? : Array[Double], tol? : Double) -> UnboundedCertReport
+
+pub fn version() -> String
+
+// Errors
+
+// Types and methods
+pub(all) struct CanonicalQp {
+  n : Int32
+  m_con : Int32
+  sign : Double
+  p_sym : CscMatrix
+  q : Array[Double]
+  c0 : Double
+  a_con : CscMatrix
+  a_full : CscMatrix
+  l_full : Array[Double]
+  u_full : Array[Double]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ConstraintOp {
+  Le
+  Ge
+  Eq
+}
+pub impl Show for ConstraintOp
+
+#derive(@debug.Debug)
+pub(all) struct CscMatrix {
+  nrows : Int32
+  ncols : Int32
+  col_ptr : Array[Int32]
+  row_idx : Array[Int32]
+  values : Array[Double]
+}
+pub fn CscMatrix::from_dense(Array[Array[Double]], drop_tol? : Double) -> Self
+pub fn CscMatrix::from_triplets(Int32, Int32, Array[Triplet], drop_tol? : Double) -> Self
+pub fn CscMatrix::get(Self, Int32, Int32) -> Double
+pub fn CscMatrix::identity(Int32, scale? : Double) -> Self
+pub fn CscMatrix::matvec(Self, Array[Double]) -> Array[Double]
+pub fn CscMatrix::matvec_into(Self, Array[Double], Array[Double]) -> Unit
+pub fn CscMatrix::nnz(Self) -> Int32
+pub fn CscMatrix::quad_form(Self, Array[Double]) -> Double
+pub fn CscMatrix::scale_left_right(Self, Array[Double], Array[Double], scalar? : Double) -> Self
+pub fn CscMatrix::tmatvec(Self, Array[Double]) -> Array[Double]
+pub fn CscMatrix::tmatvec_into(Self, Array[Double], Array[Double]) -> Unit
+pub fn CscMatrix::to_dense(Self) -> Array[Array[Double]]
+pub fn CscMatrix::to_upper_triangular(Self) -> Self
+pub fn CscMatrix::transpose(Self) -> Self
+pub fn CscMatrix::zeros(Int32, Int32) -> Self
+
+#derive(@debug.Debug)
+pub(all) struct KktVerificationReport {
+  valid : Bool
+  is_convex : Bool
+  primal_residual : Double
+  dual_residual : Double
+  dual_sign_violation : Double
+  complementarity_residual : Double
+  primal_objective : Double
+  dual_objective : Double
+  duality_gap : Double
+  objective_mismatch : Double
+}
+
+#derive(@debug.Debug)
+pub(all) struct MpcResult {
+  status : SolveStatus
+  optimal_cost : Double
+  first_control : Array[Double]
+  control_sequence : Array[Array[Double]]
+  state_trajectory : Array[Array[Double]]
+  iterations : Int32
+  duality_gap : Double
+  verified : Bool
+}
+
+#derive(@debug.Debug)
+pub(all) struct MpcSpec {
+  a_mat : Array[Array[Double]]
+  b_mat : Array[Array[Double]]
+  q_diag : Array[Double]
+  r_diag : Array[Double]
+  qf_diag : Array[Double]
+  horizon : Int32
+  x_init : Array[Double]
+  x_ref : Array[Double]
+  x_min : Array[Double]
+  x_max : Array[Double]
+  u_min : Array[Double]
+  u_max : Array[Double]
+  u_prev : Array[Double]
+  du_max : Array[Double]
+}
+
+#derive(@debug.Debug)
+pub(all) struct PortfolioResult {
+  status : SolveStatus
+  weights : Array[Double]
+  expected_return : Double
+  variance : Double
+  volatility : Double
+  utility : Double
+  risk_aversion : Double
+  duality_gap : Double
+  verified : Bool
+}
+
+#derive(@debug.Debug)
+pub(all) struct PrimalInfeasibilityReport {
+  valid : Bool
+  direct_bound_contradiction : Bool
+  ray_inf_norm : Double
+  dual_kernel_residual : Double
+  infinite_bound_sign_violation : Double
+  support_value : Double
+}
+
+#derive(@debug.Debug)
+pub(all) struct QdldlFactor {
+  dim : Int32
+  n_pos : Int32
+  etree : Array[Int32]
+  l_col_ptr : Array[Int32]
+  l_row_idx : Array[Int32]
+  l_values : Array[Double]
+  d : Array[Double]
+  d_inv : Array[Double]
+  mut k_upper : CscMatrix
+  k_diag_map : Array[Int32]
+}
+pub fn QdldlFactor::new(CscMatrix, CscMatrix, Double, Array[Double], reg_eps? : Double) -> Self
+pub fn QdldlFactor::solve(Self, Array[Double]) -> Array[Double]
+pub fn QdldlFactor::solve_in_place(Self, Array[Double]) -> Unit
+pub fn QdldlFactor::update_rho_inv(Self, Array[Double], reg_eps? : Double) -> Unit
+
+#derive(@debug.Debug)
+pub(all) struct QpConfig {
+  max_iters : Int32
+  eps_abs : Double
+  eps_rel : Double
+  eps_infeas : Double
+  rho : Double
+  sigma : Double
+  alpha : Double
+  adaptive_rho : Bool
+  adaptive_rho_interval : Int32
+  scaling_iters : Int32
+  polish : Bool
+  polish_refine_steps : Int32
+}
+pub fn QpConfig::default() -> Self
+
+pub struct QpModel {
+  name : String
+  sense : Sense
+  vars : Array[QpVar]
+  quad_triplets : Array[Triplet]
+  constraints : Array[RangeConstraint]
+  mut obj_offset : Double
+}
+pub fn QpModel::add_constraint(Self, String, Array[(Int32, Double)], ConstraintOp, Double) -> Int32
+pub fn QpModel::add_free_var(Self, String, obj? : Double) -> Int32
+pub fn QpModel::add_linear_obj(Self, Int32, Double) -> Unit
+pub fn QpModel::add_quad_csc_upper(Self, CscMatrix) -> Unit
+pub fn QpModel::add_quad_term(Self, Int32, Int32, Double) -> Unit
+pub fn QpModel::add_range_constraint(Self, String, Array[(Int32, Double)], Double, Double) -> Int32
+pub fn QpModel::add_var(Self, String, lb? : Double, ub? : Double, obj? : Double) -> Int32
+pub fn QpModel::is_convex(Self, tol? : Double) -> Bool
+pub fn QpModel::new(Sense, name? : String) -> Self
+pub fn QpModel::num_constraints(Self) -> Int32
+pub fn QpModel::num_vars(Self) -> Int32
+pub fn QpModel::set_linear_obj(Self, Int32, Double) -> Unit
+pub fn QpModel::set_obj_offset(Self, Double) -> Unit
+pub fn QpModel::set_quad_matrix(Self, Array[Array[Double]]) -> Unit
+pub fn QpModel::set_var_bounds(Self, Int32, Double, Double) -> Unit
+pub fn QpModel::solve(Self, config? : QpConfig) -> QpSolution
+pub fn QpModel::to_canonical(Self) -> CanonicalQp
+pub fn QpModel::to_qps_string(Self) -> String
+
+#derive(@debug.Debug)
+pub(all) struct QpSolution {
+  status : SolveStatus
+  objective : Double
+  dual_objective : Double
+  duality_gap : Double
+  values : Array[Double]
+  con_duals : Array[Double]
+  var_duals : Array[Double]
+  infeasibility_ray : Array[Double]
+  unbounded_ray : Array[Double]
+  primal_residual : Double
+  dual_residual : Double
+  iterations : Int32
+  polished : Bool
+}
+pub fn QpSolution::con_dual_of(Self, Int32) -> Double
+pub fn QpSolution::value_of(Self, Int32) -> Double
+pub fn QpSolution::var_dual_of(Self, Int32) -> Double
+
+#derive(@debug.Debug)
+pub(all) struct QpVar {
+  id : Int32
+  name : String
+  mut lb : Double
+  mut ub : Double
+  mut obj : Double
+}
+
+#derive(@debug.Debug)
+pub(all) struct RangeConstraint {
+  name : String
+  terms : Array[Term]
+  lower : Double
+  upper : Double
+}
+
+#derive(@debug.Debug)
+pub(all) struct RegressionResult {
+  status : SolveStatus
+  coefficients : Array[Double]
+  residual_norm_sq : Double
+  objective : Double
+  duality_gap : Double
+  verified : Bool
+}
+
+#derive(@debug.Debug)
+pub(all) struct RuizScaling {
+  c : Double
+  d : Array[Double]
+  e : Array[Double]
+  d_inv : Array[Double]
+  e_inv : Array[Double]
+  scaled_p : CscMatrix
+  scaled_q : Array[Double]
+  scaled_a : CscMatrix
+  scaled_l : Array[Double]
+  scaled_u : Array[Double]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Sense {
+  Minimize
+  Maximize
+}
+pub impl Show for Sense
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SolveStatus {
+  Optimal
+  Infeasible
+  Unbounded
+  NonConvex
+  MaxIterations
+}
+pub impl Show for SolveStatus
+
+#derive(@debug.Debug)
+pub(all) enum SvmKernel {
+  Linear
+  Polynomial(Double, Double, Int32)
+  Rbf(Double)
+}
+
+#derive(@debug.Debug)
+pub(all) struct SvmModel {
+  status : SolveStatus
+  alphas : Array[Double]
+  weights : Array[Double]
+  bias : Double
+  support_indices : Array[Int32]
+  dual_objective : Double
+  duality_gap : Double
+  verified : Bool
+}
+pub fn SvmModel::decision_function(Self, Array[Array[Double]], Array[Double], SvmKernel, Array[Double]) -> Double
+pub fn SvmModel::predict(Self, Array[Array[Double]], Array[Double], SvmKernel, Array[Double]) -> Double
+
+#derive(@debug.Debug)
+pub(all) struct Term {
+  var_id : Int32
+  coeff : Double
+}
+
+#derive(@debug.Debug)
+pub(all) struct Triplet {
+  row : Int32
+  col : Int32
+  val : Double
+}
+
+#derive(@debug.Debug)
+pub(all) struct UnboundedCertReport {
+  valid : Bool
+  is_convex : Bool
+  primal_feasible : Bool
+  ray_inf_norm : Double
+  hessian_kernel_residual : Double
+  recession_violation : Double
+  linear_slope : Double
+}
+
+// Type aliases
+
+// Traits
