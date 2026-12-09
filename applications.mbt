@@ -44,20 +44,23 @@ pub(all) struct PortfolioResult {
   volatility : Double
   utility : Double
   risk_aversion : Double
+  iterations : Int32
   duality_gap : Double
   verified : Bool
+  warm_start : WarmStart
 }
 
 ///|
-/// Solve Markowitz Mean-Variance Portfolio Optimization:
+/// Solve Markowitz Mean-Variance Portfolio Optimization with optional primal-dual warm start:
 ///   Minimize  (gamma / 2) w^T Sigma w - mu^T w
 ///   s.t.      sum_i w_i = 1
 ///             mu^T w >= min_return   (when `min_return > neg_inf`)
 ///             w_min <= w_i <= max_weight
 /// where `w_min = -max_weight` if `allow_short` is true, else `0.0`.
-pub fn solve_markowitz_portfolio(
+pub fn solve_markowitz_portfolio_warm(
   expected_returns : Array[Double],
   cov_matrix : Array[Array[Double]],
+  warm_start : WarmStart,
   risk_aversion~ : Double = 2.0,
   min_return~ : Double = neg_inf,
   max_weight~ : Double = 1.0,
@@ -96,7 +99,7 @@ pub fn solve_markowitz_portfolio(
     ignore(m.add_constraint("target_return", ret_terms, Ge, min_return))
   }
 
-  let sol = m.solve(config~)
+  let sol = m.solve_warm(warm_start, config~)
   let cert = verify_qp(m, sol)
   let w = sol.values
   let exp_ret = vec_dot(expected_returns, w)
@@ -122,32 +125,67 @@ pub fn solve_markowitz_portfolio(
     volatility: vol,
     utility: util,
     risk_aversion: gamma,
+    iterations: sol.iterations,
     duality_gap: sol.duality_gap,
     verified: cert.valid,
+    warm_start: WarmStart::from_solution(sol),
   }
 }
 
 ///|
+/// Solve Markowitz Mean-Variance Portfolio Optimization from cold start.
+pub fn solve_markowitz_portfolio(
+  expected_returns : Array[Double],
+  cov_matrix : Array[Array[Double]],
+  risk_aversion~ : Double = 2.0,
+  min_return~ : Double = neg_inf,
+  max_weight~ : Double = 1.0,
+  allow_short~ : Bool = false,
+  config~ : QpConfig = QpConfig::default(),
+) -> PortfolioResult {
+  solve_markowitz_portfolio_warm(
+    expected_returns,
+    cov_matrix,
+    WarmStart::empty(),
+    risk_aversion~,
+    min_return~,
+    max_weight~,
+    allow_short~,
+    config~,
+  )
+}
+
+///|
 /// Sweep multiple risk-aversion parameters `gammas` to trace the Pareto-optimal
-/// Markowitz Mean-Variance Efficient Frontier.
+/// Markowitz Mean-Variance Efficient Frontier. When `warm_start` is true (default),
+/// each point reuses the primal-dual solution of the previous `gamma` for faster convergence.
 pub fn compute_efficient_frontier(
   expected_returns : Array[Double],
   cov_matrix : Array[Array[Double]],
   gammas : Array[Double],
   max_weight~ : Double = 1.0,
+  warm_start~ : Bool = true,
   config~ : QpConfig = QpConfig::default(),
 ) -> Array[PortfolioResult] {
   let frontier : Array[PortfolioResult] = []
+  let mut cur_ws = WarmStart::empty()
   for g in gammas {
-    frontier.push(
-      solve_markowitz_portfolio(
-        expected_returns,
-        cov_matrix,
-        risk_aversion=g,
-        max_weight~,
-        config~,
-      ),
+    let pf = solve_markowitz_portfolio_warm(
+      expected_returns,
+      cov_matrix,
+      if warm_start {
+        cur_ws
+      } else {
+        WarmStart::empty()
+      },
+      risk_aversion=g,
+      max_weight~,
+      config~,
     )
+    if warm_start && pf.status == Optimal {
+      cur_ws = pf.warm_start
+    }
+    frontier.push(pf)
   }
   frontier
 }
@@ -178,7 +216,7 @@ pub(all) struct MpcSpec {
 }
 
 ///|
-/// Horizon-N LTI-MPC trajectory optimization result.
+/// Horizon-N LTI-MPC trajectory optimization result including its reusable primal-dual `warm_start`.
 #derive(Debug)
 pub(all) struct MpcResult {
   status : SolveStatus
@@ -189,13 +227,200 @@ pub(all) struct MpcResult {
   iterations : Int32
   duality_gap : Double
   verified : Bool
+  warm_start : WarmStart
+}
+
+///|
+/// Closed-loop receding-horizon MPC simulation summary with per-step iteration telemetry.
+#derive(Debug)
+pub(all) struct MpcSimulationResult {
+  history : Array[(Array[Double], Array[Double])]
+  step_iterations : Array[Int32]
+  total_iterations : Int32
+  all_verified : Bool
+}
+
+///|
+/// Shift an LTI-MPC primal-dual `WarmStart` forward by one receding-horizon step for `next_spec`:
+/// - States: `x_warm[0] = next_spec.x_init`, `x_warm[t] = x_prev[t + 1]` for `1 <= t < H`,
+///   and terminal state `x_warm[H] = clip(A * x_warm[H - 1] + B * u_warm[H - 1], x_min, x_max)`.
+/// - Controls: `u_warm[t] = u_prev[t + 1]` for `0 <= t < H - 1`, `u_warm[H - 1] = clip(u_prev[H - 1], u_min, u_max)`.
+/// - Dual multipliers (dynamics equalities, optional slew-rate inequalities, and variable box bounds)
+///   are shifted forward by one time step while preserving the initial-state costate at `t = 0`.
+/// Returns `WarmStart::empty()` safely if `prev` has mismatched dimensions or non-finite entries.
+pub fn shift_mpc_warm_start(next_spec : MpcSpec, prev : WarmStart) -> WarmStart {
+  let nx = next_spec.x_init.length()
+  let nu = next_spec.r_diag.length()
+  let h = if next_spec.horizon > 0 { next_spec.horizon } else { 1 }
+  let u_off = (h + 1) * nx
+  let n_vars = u_off + h * nu
+
+  if prev.primal.length() != n_vars || !all_finite_warm(prev.primal) {
+    return WarmStart::empty()
+  }
+
+  let new_x = Array::make(n_vars, 0.0)
+  // Shift states x_1 .. x_{H-1} from previous x_2 .. x_H, and anchor x_0 at next_spec.x_init
+  for i in 0..<nx {
+    new_x[i] = if is_finite_warm(next_spec.x_init[i]) {
+      next_spec.x_init[i]
+    } else {
+      0.0
+    }
+  }
+  for t in 1..<h {
+    for i in 0..<nx {
+      let mut v = prev.primal[(t + 1) * nx + i]
+      if i < next_spec.x_min.length() &&
+        !is_neg_inf(next_spec.x_min[i]) &&
+        v < next_spec.x_min[i] {
+        v = next_spec.x_min[i]
+      }
+      if i < next_spec.x_max.length() &&
+        !is_pos_inf(next_spec.x_max[i]) &&
+        v > next_spec.x_max[i] {
+        v = next_spec.x_max[i]
+      }
+      new_x[t * nx + i] = v
+    }
+  }
+
+  // Shift controls u_0 .. u_{H-2} from previous u_1 .. u_{H-1}; repeat terminal tail u_{H-1}
+  for t in 0..<h {
+    let src_t = if t + 1 < h { t + 1 } else { h - 1 }
+    for j in 0..<nu {
+      let mut uj = prev.primal[u_off + src_t * nu + j]
+      if j < next_spec.u_min.length() &&
+        !is_neg_inf(next_spec.u_min[j]) &&
+        uj < next_spec.u_min[j] {
+        uj = next_spec.u_min[j]
+      }
+      if j < next_spec.u_max.length() &&
+        !is_pos_inf(next_spec.u_max[j]) &&
+        uj > next_spec.u_max[j] {
+        uj = next_spec.u_max[j]
+      }
+      new_x[u_off + t * nu + j] = uj
+    }
+  }
+
+  // Propagate terminal state x_H = A * x_{H-1} + B * u_{H-1} for dynamics consistency
+  for i in 0..<nx {
+    let mut s = 0.0
+    for k in 0..<nx {
+      s += next_spec.a_mat[i][k] * new_x[(h - 1) * nx + k]
+    }
+    for j in 0..<nu {
+      s += next_spec.b_mat[i][j] * new_x[u_off + (h - 1) * nu + j]
+    }
+    if i < next_spec.x_min.length() &&
+      !is_neg_inf(next_spec.x_min[i]) &&
+      s < next_spec.x_min[i] {
+      s = next_spec.x_min[i]
+    }
+    if i < next_spec.x_max.length() &&
+      !is_pos_inf(next_spec.x_max[i]) &&
+      s > next_spec.x_max[i] {
+      s = next_spec.x_max[i]
+    }
+    new_x[h * nx + i] = s
+  }
+
+  // Compute expected constraint layout (dynamics + optional slew-rate bounds)
+  let n_dyn = h * nx
+  let mut n_slew_per_step = 0
+  if next_spec.du_max.length() == nu {
+    for j in 0..<nu {
+      if !is_pos_inf(next_spec.du_max[j]) {
+        n_slew_per_step += 1
+      }
+    }
+  }
+  let n_slew_steps = if n_slew_per_step > 0 {
+    if next_spec.u_prev.length() == nu {
+      h
+    } else {
+      h - 1
+    }
+  } else {
+    0
+  }
+  let n_con = n_dyn + n_slew_steps * n_slew_per_step
+
+  // Shift constraint dual multipliers (dynamics & slew-rate)
+  let new_cd = if prev.con_duals.length() == n_con &&
+    all_finite_warm(prev.con_duals) {
+    let cd = Array::make(n_con, 0.0)
+    for t in 0..<h {
+      let src_t = if t + 1 < h { t + 1 } else { h - 1 }
+      for i in 0..<nx {
+        cd[t * nx + i] = prev.con_duals[src_t * nx + i]
+      }
+    }
+    if n_slew_steps > 0 {
+      for t in 0..<n_slew_steps {
+        let src_t = if t + 1 < n_slew_steps { t + 1 } else { n_slew_steps - 1 }
+        for k in 0..<n_slew_per_step {
+          cd[n_dyn + t * n_slew_per_step + k] = prev.con_duals[n_dyn +
+            src_t * n_slew_per_step +
+            k]
+        }
+      }
+    }
+    cd
+  } else {
+    []
+  }
+
+  // Shift variable box-bound dual multipliers using the exact Bellman costate identity:
+  // At step k, KKT stationarity at x_1 gives Q(x_1 - x_ref) + y_{dyn_0} - A^T y_{dyn_1} + w_1 = 0,
+  // so at step k+1 the fixed initial-state multiplier is w_0^{new} = y_{dyn_0} + w_1!
+  let new_vd = if prev.var_duals.length() == n_vars &&
+    all_finite_warm(prev.var_duals) {
+    let vd = Array::make(n_vars, 0.0)
+    let has_dyn_dual = prev.con_duals.length() == n_con &&
+      all_finite_warm(prev.con_duals)
+    for i in 0..<nx {
+      vd[i] = if has_dyn_dual {
+        prev.con_duals[i] + prev.var_duals[nx + i]
+      } else {
+        prev.var_duals[i]
+      }
+    }
+    for t in 1..<=h {
+      let src_t = if t < h { t + 1 } else { h }
+      for i in 0..<nx {
+        vd[t * nx + i] = prev.var_duals[src_t * nx + i]
+      }
+    }
+    for t in 0..<h {
+      let src_t = if t + 1 < h { t + 1 } else { h - 1 }
+      for j in 0..<nu {
+        vd[u_off + t * nu + j] = prev.var_duals[u_off + src_t * nu + j]
+      }
+    }
+    vd
+  } else {
+    []
+  }
+
+  let safe_rho = if is_finite_warm(prev.rho) &&
+    prev.rho >= 1.0e-6 &&
+    prev.rho <= 1.0e6 {
+    prev.rho
+  } else {
+    0.0
+  }
+  { primal: new_x, con_duals: new_cd, var_duals: new_vd, rho: safe_rho, }
 }
 
 ///|
 /// Solve a finite-horizon constrained LTI Model Predictive Control problem as a sparse
-/// banded Convex QP (ready for robotics/localization stacks such as `moonmcl`).
-pub fn solve_lti_mpc(
+/// banded Convex QP with optional primal-dual `warm_start` (ready for real-time receding-horizon
+/// robotics control stacks such as `moonmcl`).
+pub fn solve_lti_mpc_warm(
   spec : MpcSpec,
+  warm_start : WarmStart,
   config~ : QpConfig = QpConfig::default(),
 ) -> MpcResult {
   let nx = spec.x_init.length()
@@ -310,7 +535,7 @@ pub fn solve_lti_mpc(
     }
   }
 
-  let sol = m.solve(config~)
+  let sol = m.solve_warm(warm_start, config~)
   let cert = verify_qp(m, sol)
 
   let traj : Array[Array[Double]] = []
@@ -344,22 +569,39 @@ pub fn solve_lti_mpc(
     iterations: sol.iterations,
     duality_gap: sol.duality_gap,
     verified: cert.valid,
+    warm_start: WarmStart::from_solution(sol),
   }
 }
 
 ///|
+/// Solve a finite-horizon constrained LTI Model Predictive Control problem from cold start.
+pub fn solve_lti_mpc(
+  spec : MpcSpec,
+  config~ : QpConfig = QpConfig::default(),
+) -> MpcResult {
+  solve_lti_mpc_warm(spec, WarmStart::empty(), config~)
+}
+
+///|
 /// Execute a closed-loop receding-horizon LTI-MPC simulation over `sim_steps` steps,
-/// returning `(state_t, applied_control_t)` pairs.
-pub fn simulate_mpc_closed_loop(
+/// returning detailed trajectory and per-step ADMM iteration telemetry.
+/// When `warm_start` is true (default), shifts each step's primal-dual solution forward
+/// via `shift_mpc_warm_start` to accelerate subsequent frames.
+pub fn simulate_mpc_closed_loop_stats(
   spec : MpcSpec,
   sim_steps : Int32,
+  warm_start~ : Bool = true,
   config~ : QpConfig = QpConfig::default(),
-) -> Array[(Array[Double], Array[Double])] {
+) -> MpcSimulationResult {
   let nx = spec.x_init.length()
   let nu = spec.r_diag.length()
   let mut cur_x = spec.x_init.copy()
   let mut cur_u_prev = spec.u_prev.copy()
+  let mut prev_ws = WarmStart::empty()
   let history : Array[(Array[Double], Array[Double])] = []
+  let step_iterations : Array[Int32] = []
+  let mut total_iterations = 0
+  let mut all_verified = true
 
   for _ in 0..<sim_steps {
     let step_spec : MpcSpec = {
@@ -378,9 +620,23 @@ pub fn simulate_mpc_closed_loop(
       u_prev: cur_u_prev,
       du_max: spec.du_max,
     }
-    let res = solve_lti_mpc(step_spec, config~)
+    let step_ws = if warm_start && !prev_ws.is_empty() {
+      shift_mpc_warm_start(step_spec, prev_ws)
+    } else {
+      WarmStart::empty()
+    }
+    let res = solve_lti_mpc_warm(step_spec, step_ws, config~)
     if res.status != Optimal {
+      all_verified = false
       break
+    }
+    if !res.verified {
+      all_verified = false
+    }
+    step_iterations.push(res.iterations)
+    total_iterations += res.iterations
+    if warm_start {
+      prev_ws = res.warm_start
     }
     let u0 = res.first_control
     history.push((cur_x.copy(), u0.copy()))
@@ -401,7 +657,20 @@ pub fn simulate_mpc_closed_loop(
       cur_u_prev = u0.copy()
     }
   }
-  history
+  { history, step_iterations, total_iterations, all_verified, }
+}
+
+///|
+/// Execute a closed-loop receding-horizon LTI-MPC simulation over `sim_steps` steps,
+/// returning `(state_t, applied_control_t)` pairs. Uses shifted primal-dual warm starting
+/// by default (`warm_start=true`).
+pub fn simulate_mpc_closed_loop(
+  spec : MpcSpec,
+  sim_steps : Int32,
+  warm_start~ : Bool = true,
+  config~ : QpConfig = QpConfig::default(),
+) -> Array[(Array[Double], Array[Double])] {
+  simulate_mpc_closed_loop_stats(spec, sim_steps, warm_start~, config~).history
 }
 
 ///|

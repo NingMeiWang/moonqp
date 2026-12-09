@@ -686,3 +686,592 @@ test "28. Application 4b: Sparse L1 Lasso QP matches exact analytical soft-thres
   assert_near(lasso.coefficients[2], 0.0, 1.0e-8)
   assert_near(lasso.coefficients[3], -1.7, 1.0e-8)
 }
+
+///|
+/// Helper: compute ||K * x - b||_inf directly from original KKT blocks (P_sym, A, sigma, rho_inv).
+fn kkt_residual_inf(
+  p_sym : @moonqp.CscMatrix,
+  a : @moonqp.CscMatrix,
+  sigma : Double,
+  rho_inv : Array[Double],
+  x : Array[Double],
+  b : Array[Double],
+) -> Double {
+  let n = p_sym.ncols
+  let m = a.nrows
+  let xv = Array::make(n, 0.0)
+  let yv = Array::make(m, 0.0)
+  for j in 0..<n {
+    xv[j] = x[j]
+  }
+  for i in 0..<m {
+    yv[i] = x[n + i]
+  }
+  let px = p_sym.matvec(xv)
+  let aty = a.tmatvec(yv)
+  let ax = a.matvec(xv)
+  let mut max_r = 0.0
+  for j in 0..<n {
+    let r = (px[j] + sigma * xv[j] + aty[j] - b[j]).abs()
+    if r > max_r {
+      max_r = r
+    }
+  }
+  for i in 0..<m {
+    let r = (ax[i] - rho_inv[i] * yv[i] - b[n + i]).abs()
+    if r > max_r {
+      max_r = r
+    }
+  }
+  max_r
+}
+
+///|
+test "29. AMD ordering eliminates >90% fill-in on Arrow-Head sparse KKT and preserves ~1e-13 accuracy across refactor" {
+  // 50x50 Arrow-head Hessian (node 0 coupled to all 1..49) + 16 sparse constraints
+  // Natural order eliminates hub 0 first -> dense 49x49 clique; AMD puts hub last!
+  let n = 50
+  let m = 16
+  let p_trips : Array[@moonqp.Triplet] = []
+  p_trips.push({ row: 0, col: 0, val: 60.0, })
+  for i in 1..<n {
+    p_trips.push({ row: i, col: i, val: 4.0, })
+    p_trips.push({ row: 0, col: i, val: 0.5, })
+    p_trips.push({ row: i, col: 0, val: 0.5, })
+  }
+  let p_sym = @moonqp.CscMatrix::from_triplets(n, n, p_trips)
+  let p_up = p_sym.to_upper_triangular()
+
+  let a_trips : Array[@moonqp.Triplet] = []
+  for r in 0..<m {
+    let c1 = 1 + r * 3
+    let c2 = if c1 + 1 < n { c1 + 1 } else { n - 1 }
+    a_trips.push({ row: r, col: c1, val: 1.0, })
+    a_trips.push({ row: r, col: c2, val: -0.5, })
+  }
+  let a = @moonqp.CscMatrix::from_triplets(m, n, a_trips)
+  let a_t = a.transpose()
+  let rho_inv = Array::make(m, 0.25)
+
+  let f_nat = @moonqp.QdldlFactor::new(
+    p_up,
+    a_t,
+    1.0e-4,
+    rho_inv,
+    use_amd=false,
+  )
+  let f_amd = @moonqp.QdldlFactor::new(p_up, a_t, 1.0e-4, rho_inv, use_amd=true)
+
+  assert_true(@moonqp.is_valid_permutation(f_amd.perm, n + m))
+  // Natural order creates >1200 nonzeros in L; AMD eliminates hub last (<100 nonzeros!)
+  assert_true(f_nat.l_nnz() > 1000)
+  assert_true(f_amd.l_nnz() * 10 < f_nat.l_nnz())
+
+  let rhs = Array::make(n + m, 0.0)
+  for k in 0..<(n + m) {
+    rhs[k] = (k % 7 - 3).to_double() * 0.7 + 0.25
+  }
+  let x_nat = f_nat.solve(rhs)
+  let x_amd = f_amd.solve(rhs)
+  assert_true(kkt_residual_inf(p_sym, a, 1.0e-4, rho_inv, x_amd, rhs) < 1.0e-12)
+  for k in 0..<(n + m) {
+    assert_near(x_amd[k], x_nat[k], 1.0e-11)
+  }
+
+  // Verify in-place numeric refactorization (update_rho_inv) under AMD permutation
+  let rho_inv2 = Array::make(m, 0.0)
+  for i in 0..<m {
+    rho_inv2[i] = 0.05 + 0.1 * (i % 5).to_double()
+  }
+  f_nat.update_rho_inv(rho_inv2)
+  f_amd.update_rho_inv(rho_inv2)
+  let x_nat2 = f_nat.solve(rhs)
+  let x_amd2 = f_amd.solve(rhs)
+  assert_true(
+    kkt_residual_inf(p_sym, a, 1.0e-4, rho_inv2, x_amd2, rhs) < 1.0e-12,
+  )
+  for k in 0..<(n + m) {
+    assert_near(x_amd2[k], x_nat2[k], 1.0e-11)
+  }
+}
+
+///|
+test "30. AMD ordering reduces fill-in on 2D Grid Laplacian (12x12) KKT with identical solution" {
+  let g = 12
+  let n = g * g
+  let p_trips : Array[@moonqp.Triplet] = []
+  for r in 0..<g {
+    for c in 0..<g {
+      let id = r * g + c
+      p_trips.push({ row: id, col: id, val: 5.0, })
+      if c + 1 < g {
+        let right = id + 1
+        p_trips.push({ row: id, col: right, val: -1.0, })
+        p_trips.push({ row: right, col: id, val: -1.0, })
+      }
+      if r + 1 < g {
+        let down = id + g
+        p_trips.push({ row: id, col: down, val: -1.0, })
+        p_trips.push({ row: down, col: id, val: -1.0, })
+      }
+    }
+  }
+  let p_sym = @moonqp.CscMatrix::from_triplets(n, n, p_trips)
+  let p_up = p_sym.to_upper_triangular()
+
+  // Couple boundary rows via sparse equality constraints
+  let m = g
+  let a_trips : Array[@moonqp.Triplet] = []
+  for r in 0..<g {
+    a_trips.push({ row: r, col: r * g, val: 1.0, })
+    a_trips.push({ row: r, col: r * g + (g - 1), val: 1.0, })
+  }
+  let a = @moonqp.CscMatrix::from_triplets(m, n, a_trips)
+  let a_t = a.transpose()
+  let rho_inv = Array::make(m, 0.1)
+
+  let f_nat = @moonqp.QdldlFactor::new(
+    p_up,
+    a_t,
+    1.0e-5,
+    rho_inv,
+    use_amd=false,
+  )
+  let f_amd = @moonqp.QdldlFactor::new(p_up, a_t, 1.0e-5, rho_inv, use_amd=true)
+
+  assert_true(@moonqp.is_valid_permutation(f_amd.perm, n + m))
+  // AMD should cut nnz(L) by at least 25% on 12x12 grid + boundary coupling
+  assert_true(f_amd.l_nnz() * 100 < f_nat.l_nnz() * 75)
+
+  let rhs = Array::make(n + m, 0.0)
+  for k in 0..<(n + m) {
+    rhs[k] = (k * 3 % 11 - 5).to_double() * 0.4
+  }
+  let x_nat = f_nat.solve(rhs)
+  let x_amd = f_amd.solve(rhs)
+  assert_true(kkt_residual_inf(p_sym, a, 1.0e-5, rho_inv, x_amd, rhs) < 1.0e-11)
+  for k in 0..<(n + m) {
+    assert_near(x_amd[k], x_nat[k], 1.0e-10)
+  }
+}
+
+///|
+test "31. Multi-stage LTI-MPC KKT AMD fill-reduction & end-to-end QP parity (AMD vs Natural)" {
+  // Build horizon-20 LTI-MPC canonical KKT system (62 vars, 102 active constraints)
+  let h = 20
+  let spec : @moonqp.MpcSpec = {
+    a_mat: [[1.0, 0.2], [0.0, 1.0]],
+    b_mat: [[0.02], [0.2]],
+    q_diag: [10.0, 1.0],
+    r_diag: [0.1],
+    qf_diag: [25.0, 5.0],
+    horizon: h,
+    x_init: [-2.0, 0.0],
+    x_ref: [0.0, 0.0],
+    x_min: [-3.0, -0.8],
+    x_max: [3.0, 0.8],
+    u_min: [-1.0],
+    u_max: [1.0],
+    u_prev: [0.0],
+    du_max: [0.6],
+  }
+
+  // Construct equivalent sparse QP to inspect KKT nnz(L) directly
+  let m_qp = @moonqp.QpModel::new(Minimize, name="mpc_amd_bench")
+  let x_vars : Array[Array[Int32]] = []
+  let u_vars : Array[Array[Int32]] = []
+  for t in 0..<=h {
+    let row : Array[Int32] = []
+    let q0 = if t < h { 10.0 } else { 25.0 }
+    let q1 = if t < h { 1.0 } else { 5.0 }
+    let lb0 = if t == 0 { -2.0 } else { -3.0 }
+    let ub0 = if t == 0 { -2.0 } else { 3.0 }
+    let lb1 = if t == 0 { 0.0 } else { -0.8 }
+    let ub1 = if t == 0 { 0.0 } else { 0.8 }
+    let v0 = m_qp.add_var("x_\{t}_0", lb=lb0, ub=ub0)
+    let v1 = m_qp.add_var("x_\{t}_1", lb=lb1, ub=ub1)
+    m_qp.add_quad_term(v0, v0, q0)
+    m_qp.add_quad_term(v1, v1, q1)
+    row.push(v0)
+    row.push(v1)
+    x_vars.push(row)
+  }
+  for t in 0..<h {
+    let u0 = m_qp.add_var("u_\{t}", lb=-1.0, ub=1.0)
+    m_qp.add_quad_term(u0, u0, 0.1)
+    u_vars.push([u0])
+  }
+  for t in 0..<h {
+    ignore(
+      m_qp.add_constraint(
+        "d0_\{t}",
+        [
+          (x_vars[t + 1][0], 1.0),
+          (x_vars[t][0], -1.0),
+          (x_vars[t][1], -0.2),
+          (u_vars[t][0], -0.02),
+        ],
+        Eq,
+        0.0,
+      ),
+    )
+    ignore(
+      m_qp.add_constraint(
+        "d1_\{t}",
+        [(x_vars[t + 1][1], 1.0), (x_vars[t][1], -1.0), (u_vars[t][0], -0.2)],
+        Eq,
+        0.0,
+      ),
+    )
+  }
+  let can = m_qp.to_canonical()
+  let p_up = can.p_sym.to_upper_triangular()
+  let a_t = can.a_full.transpose()
+  let rho_inv = Array::make(can.a_full.nrows, 0.1)
+
+  let f_nat = @moonqp.QdldlFactor::new(
+    p_up,
+    a_t,
+    1.0e-6,
+    rho_inv,
+    use_amd=false,
+  )
+  let f_amd = @moonqp.QdldlFactor::new(p_up, a_t, 1.0e-6, rho_inv, use_amd=true)
+  assert_true(@moonqp.is_valid_permutation(f_amd.perm, f_amd.dim))
+  // Interleaving time steps via AMD cuts KKT factor nnz(L) substantially vs block natural order
+  assert_true(f_amd.l_nnz() < f_nat.l_nnz())
+
+  // Full end-to-end MPC solve must match between AMD and Natural ordering
+  let cfg_nat : @moonqp.QpConfig = {
+    ..@moonqp.QpConfig::default(),
+    use_amd: false,
+  }
+  let cfg_amd : @moonqp.QpConfig = {
+    ..@moonqp.QpConfig::default(),
+    use_amd: true,
+  }
+  let res_nat = @moonqp.solve_lti_mpc(spec, config=cfg_nat)
+  let res_amd = @moonqp.solve_lti_mpc(spec, config=cfg_amd)
+  assert_eq(res_nat.status, Optimal)
+  assert_eq(res_amd.status, Optimal)
+  assert_true(res_nat.verified)
+  assert_true(res_amd.verified)
+  assert_near(res_amd.optimal_cost, res_nat.optimal_cost, 1.0e-7)
+  assert_near(res_amd.first_control[0], res_nat.first_control[0], 1.0e-7)
+}
+
+///|
+test "32. AMD edge cases: tiny/empty/disconnected graphs, invalid perm fallback, and zero-Hessian KKT regularization" {
+  // n = 0, 1, 2
+  assert_eq(@moonqp.amd_order(@moonqp.CscMatrix::zeros(0, 0)).length(), 0)
+  assert_eq(@moonqp.amd_order(@moonqp.CscMatrix::identity(1)), [0])
+  assert_true(
+    @moonqp.is_valid_permutation(
+      @moonqp.amd_order(@moonqp.CscMatrix::identity(2)),
+      2,
+    ),
+  )
+
+  // Invalid permutation passed to new_with_perm safely degrades to natural order
+  let p_up = @moonqp.CscMatrix::from_dense([[2.0, 0.5], [0.0, 3.0]])
+  let a = @moonqp.CscMatrix::from_dense([[1.0, 1.0]])
+  let f_bad_perm = @moonqp.QdldlFactor::new_with_perm(
+    p_up,
+    a.transpose(),
+    1.0e-4,
+    [0.5],
+    [0, 0, 2],
+  )
+  assert_true(@moonqp.is_valid_permutation(f_bad_perm.perm, 3))
+  let rhs = [1.0, 2.0, 3.0]
+  let sol = f_bad_perm.solve(rhs)
+  let p_sym = @moonqp.CscMatrix::from_dense([[2.0, 0.5], [0.5, 3.0]])
+  assert_true(kkt_residual_inf(p_sym, a, 1.0e-4, [0.5], sol, rhs) < 1.0e-12)
+
+  // Disconnected graph + zero Hessian (LP-like KKT) with AMD dynamic pivot regularization
+  let p_zero = @moonqp.CscMatrix::zeros(6, 6)
+  let a_disc = @moonqp.CscMatrix::from_triplets(3, 6, [
+    { row: 0, col: 0, val: 1.0, },
+    { row: 0, col: 1, val: 1.0, },
+    { row: 1, col: 2, val: 1.0, },
+    { row: 1, col: 3, val: -1.0, },
+    { row: 2, col: 4, val: 2.0, },
+    { row: 2, col: 5, val: 1.0, },
+  ])
+  let f_lp = @moonqp.QdldlFactor::new(
+    p_zero,
+    a_disc.transpose(),
+    1.0e-6,
+    [0.1, 0.1, 0.1],
+    use_amd=true,
+  )
+  assert_true(@moonqp.is_valid_permutation(f_lp.perm, 9))
+  let b_lp = [1.0, -1.0, 2.0, 0.5, -0.5, 1.5, 3.0, 1.0, -2.0]
+  let x_lp = f_lp.solve(b_lp)
+  assert_true(
+    kkt_residual_inf(p_zero, a_disc, 1.0e-6, [0.1, 0.1, 0.1], x_lp, b_lp) <
+    1.0e-9,
+  )
+}
+
+///|
+test "33. Primal-dual warm start converges in 1 step on exact repeat and cuts iterations on perturbed QP sequence" {
+  // Build an 8-variable coupled convex QP with equality + inequality + box bounds
+  let make_perturbed_qp = fn(step : Int32) -> @moonqp.QpModel {
+    let delta = step.to_double() * 0.03
+    let m = @moonqp.QpModel::new(Minimize, name="perturbed_qp_\{step}")
+    let n = 8
+    let sum_terms : Array[(Int32, Double)] = []
+    let cap_terms : Array[(Int32, Double)] = []
+    for i in 0..<n {
+      let qi = -1.5 -
+        0.25 * (i % 4).to_double() +
+        delta * (i % 2 * 2 - 1).to_double()
+      let v = m.add_var("x_\{i}", lb=-0.5, ub=2.5, obj=qi)
+      m.add_quad_term(v, v, 2.0 + 0.4 * i.to_double())
+      if i > 0 {
+        m.add_quad_term(i - 1, i, 0.35)
+      }
+      sum_terms.push((v, 1.0))
+      cap_terms.push((v, 1.0 + 0.1 * i.to_double()))
+    }
+    ignore(
+      m.add_constraint("eq_sum", sum_terms, Eq, 4.0 + 0.04 * step.to_double()),
+    )
+    ignore(
+      m.add_constraint("cap", cap_terms, Le, 5.5 + 0.05 * step.to_double()),
+    )
+    m
+  }
+
+  // (a) Exact repeat warm start converges in 1 iteration
+  let m0 = make_perturbed_qp(0)
+  let s0 = m0.solve()
+  assert_eq(s0.status, Optimal)
+  let ws0 = @moonqp.WarmStart::from_solution(s0)
+  let s0_repeat = m0.solve_warm(ws0)
+  assert_eq(s0_repeat.status, Optimal)
+  assert_eq(s0_repeat.iterations, 1)
+  assert_near(s0_repeat.objective, s0.objective, 1.0e-10)
+  assert_true(@moonqp.verify_qp(m0, s0_repeat, tol=1.0e-8).valid)
+
+  // (b) 10-step smoothly perturbed QP sequence: warm start slashes total iterations
+  let mut cold_total = 0
+  let mut warm_total = 0
+  let mut cur_ws = ws0
+  for step in 1..<=10 {
+    let mk = make_perturbed_qp(step)
+    let sc = mk.solve()
+    let sw = mk.solve_warm(cur_ws)
+    assert_eq(sc.status, Optimal)
+    assert_eq(sw.status, Optimal)
+    assert_true(@moonqp.verify_qp(mk, sw, tol=1.0e-7).valid)
+    assert_near(sw.objective, sc.objective, 1.0e-8)
+    for j in 0..<8 {
+      assert_near(sw.value_of(j), sc.value_of(j), 1.0e-7)
+    }
+    cold_total += sc.iterations
+    warm_total += sw.iterations
+    cur_ws = @moonqp.WarmStart::from_solution(sw)
+  }
+  // At strict 1e-8 tolerance on 3% perturbations, warm start cuts iterations by >= 35%
+  assert_true(warm_total * 100 <= cold_total * 65)
+}
+
+///|
+test "34. Receding-horizon closed-loop LTI-MPC shift warm-starting cuts total iterations with identical trajectory" {
+  let spec : @moonqp.MpcSpec = {
+    a_mat: [[1.0, 0.2], [0.0, 1.0]],
+    b_mat: [[0.02], [0.2]],
+    q_diag: [10.0, 1.0],
+    r_diag: [0.1],
+    qf_diag: [25.0, 5.0],
+    horizon: 12,
+    x_init: [-2.0, 0.0],
+    x_ref: [0.0, 0.0],
+    x_min: [-3.0, -0.8],
+    x_max: [3.0, 0.8],
+    u_min: [-1.0],
+    u_max: [1.0],
+    u_prev: [0.0],
+    du_max: [0.6],
+  }
+
+  // (a) Strict default 1e-8 tolerance
+  let sim_cold = @moonqp.simulate_mpc_closed_loop_stats(
+    spec,
+    20,
+    warm_start=false,
+  )
+  let sim_warm = @moonqp.simulate_mpc_closed_loop_stats(
+    spec,
+    20,
+    warm_start=true,
+  )
+
+  assert_eq(sim_cold.history.length(), 20)
+  assert_eq(sim_warm.history.length(), 20)
+  assert_true(sim_cold.all_verified)
+  assert_true(sim_warm.all_verified)
+
+  // Closed-loop state & control trajectories must match strictly
+  for k in 0..<20 {
+    assert_near(sim_warm.history[k].0[0], sim_cold.history[k].0[0], 1.0e-5)
+    assert_near(sim_warm.history[k].0[1], sim_cold.history[k].0[1], 1.0e-5)
+    assert_near(sim_warm.history[k].1[0], sim_cold.history[k].1[0], 1.0e-5)
+  }
+  assert_true(sim_warm.total_iterations * 100 < sim_cold.total_iterations * 72)
+
+  // (b) Real-time MPC tolerance (eps=1e-5 + polishing, 100% KKT-verified): >45% total & >50% warm-frame reduction
+  let cfg_rt : @moonqp.QpConfig = {
+    ..@moonqp.QpConfig::default(),
+    eps_abs: 1.0e-5,
+    eps_rel: 1.0e-5,
+  }
+  let rt_cold = @moonqp.simulate_mpc_closed_loop_stats(
+    spec,
+    20,
+    warm_start=false,
+    config=cfg_rt,
+  )
+  let rt_warm = @moonqp.simulate_mpc_closed_loop_stats(
+    spec,
+    20,
+    warm_start=true,
+    config=cfg_rt,
+  )
+  assert_true(rt_cold.all_verified)
+  assert_true(rt_warm.all_verified)
+  assert_true(rt_warm.total_iterations * 100 < rt_cold.total_iterations * 55)
+  let mut tail_cold = 0
+  let mut tail_warm = 0
+  for k in 1..<20 {
+    tail_cold += rt_cold.step_iterations[k]
+    tail_warm += rt_warm.step_iterations[k]
+  }
+  assert_true(tail_warm * 2 < tail_cold)
+}
+
+///|
+test "35. Markowitz portfolio rebalancing & efficient frontier warm-start sweep preserves exact weights and cuts iterations" {
+  let mu = [0.20, 0.15, 0.11, 0.08, 0.05, 0.03]
+  let cov = [
+    [0.100, 0.025, 0.018, 0.010, 0.004, 0.001],
+    [0.025, 0.060, 0.015, 0.008, 0.003, 0.001],
+    [0.018, 0.015, 0.040, 0.007, 0.002, 0.001],
+    [0.010, 0.008, 0.007, 0.025, 0.002, 0.0005],
+    [0.004, 0.003, 0.002, 0.002, 0.012, 0.0005],
+    [0.001, 0.001, 0.001, 0.0005, 0.0005, 0.003],
+  ]
+  let gammas = [1.0, 1.5, 2.0, 2.8, 3.8, 5.0, 6.5, 8.5, 11.0, 14.0, 18.0, 24.0]
+
+  let front_cold = @moonqp.compute_efficient_frontier(
+    mu,
+    cov,
+    gammas,
+    max_weight=0.45,
+    warm_start=false,
+  )
+  let front_warm = @moonqp.compute_efficient_frontier(
+    mu,
+    cov,
+    gammas,
+    max_weight=0.45,
+    warm_start=true,
+  )
+  assert_eq(front_warm.length(), gammas.length())
+
+  let mut cold_iters = 0
+  let mut warm_iters = 0
+  for k in 0..<gammas.length() {
+    let pc = front_cold[k]
+    let pw = front_warm[k]
+    assert_eq(pw.status, Optimal)
+    assert_true(pw.verified)
+    assert_near(pw.utility, pc.utility, 1.0e-7)
+    for i in 0..<6 {
+      assert_near(pw.weights[i], pc.weights[i], 1.0e-6)
+    }
+    cold_iters += pc.iterations
+    warm_iters += pw.iterations
+  }
+  assert_true(warm_iters < cold_iters)
+}
+
+///|
+test "36. WarmStart robustness: NaN, +/-Inf, mismatched dimensions, out-of-bounds primal, and invalid dual signs safely degrade" {
+  let m = @moonqp.QpModel::new(Minimize, name="robust_warm_test")
+  let x1 = m.add_var("x1", lb=0.0, ub=0.7, obj=1.0)
+  let x2 = m.add_var("x2", lb=0.0, ub=0.7, obj=1.0)
+  m.add_quad_term(x1, x1, 4.0)
+  m.add_quad_term(x1, x2, 1.0)
+  m.add_quad_term(x2, x2, 2.0)
+  ignore(m.add_constraint("sum_one", [(x1, 1.0), (x2, 1.0)], Eq, 1.0))
+
+  let cold = m.solve()
+  assert_eq(cold.status, Optimal)
+
+  let nan_val = 0.0 / 0.0
+  let pinf_val = 1.0 / 0.0
+  let ninf_val = -1.0 / 0.0
+
+  // (a) Dimension mismatch (too short & too long)
+  let ws_short = @moonqp.WarmStart::new([0.5], con_duals=[], var_duals=[0.1])
+  let ws_long = @moonqp.WarmStart::new([0.3, 0.7, 9.0], con_duals=[-2.9, 1.0], var_duals=[
+    0.0, 0.2, 5.0,
+  ])
+  // (b) NaN / +Inf / -Inf / sentinel corruption in primal, duals, and rho
+  let ws_nan = @moonqp.WarmStart::new(
+    [nan_val, 0.7],
+    con_duals=[nan_val],
+    var_duals=[0.0, pinf_val],
+    rho=nan_val,
+  )
+  let ws_inf = @moonqp.WarmStart::new(
+    [pinf_val, ninf_val],
+    con_duals=[@moonqp.pos_inf],
+    var_duals=[@moonqp.neg_inf, 0.2],
+    rho=pinf_val,
+  )
+  // (c) Wild out-of-bounds primal + wrong-sign dual + negative rho -> legally projected
+  let ws_oob = @moonqp.WarmStart::new(
+    [1.0e5, -1.0e5],
+    con_duals=[500.0],
+    var_duals=[-50.0, -50.0],
+    rho=-10.0,
+  )
+
+  let bad_cases = [ws_short, ws_long, ws_nan, ws_inf, ws_oob]
+  for ws in bad_cases {
+    let s = m.solve_warm(ws)
+    assert_eq(s.status, Optimal)
+    assert_near(s.objective, cold.objective, 1.0e-9)
+    assert_near(s.value_of(x1), cold.value_of(x1), 1.0e-9)
+    assert_near(s.value_of(x2), cold.value_of(x2), 1.0e-9)
+    assert_true(@moonqp.verify_qp(m, s, tol=1.0e-8).valid)
+  }
+
+  // (d) shift_mpc_warm_start safely degrades to empty on corrupted / mismatched WarmStart
+  let spec : @moonqp.MpcSpec = {
+    a_mat: [[1.0, 0.2], [0.0, 1.0]],
+    b_mat: [[0.02], [0.2]],
+    q_diag: [10.0, 1.0],
+    r_diag: [0.1],
+    qf_diag: [25.0, 5.0],
+    horizon: 4,
+    x_init: [-1.0, 0.0],
+    x_ref: [0.0, 0.0],
+    x_min: [-3.0, -0.8],
+    x_max: [3.0, 0.8],
+    u_min: [-1.0],
+    u_max: [1.0],
+    u_prev: [0.0],
+    du_max: [0.6],
+  }
+  assert_true(@moonqp.shift_mpc_warm_start(spec, ws_short).is_empty())
+  let bad_mpc_primal = Array::make(14, 0.0)
+  bad_mpc_primal[3] = nan_val
+  assert_true(
+    @moonqp.shift_mpc_warm_start(spec, @moonqp.WarmStart::new(bad_mpc_primal)).is_empty(),
+  )
+}

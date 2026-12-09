@@ -80,6 +80,7 @@ fn solve_active_kkt(
   x_anchor : Array[Double],
   y_full_anchor : Array[Double],
   refine_steps : Int32,
+  use_amd : Bool,
 ) -> (Array[Double], Array[Double]) {
   let n = can.n
   let m_act = active_rows.length()
@@ -109,6 +110,7 @@ fn solve_active_kkt(
     delta,
     rho_inv,
     reg_eps=1.0e-13,
+    use_amd~,
   )
 
   // Pass 0: Proximal KKT step anchored at (x_anchor, y_full_anchor)
@@ -203,6 +205,7 @@ pub fn polish_solution(
   x_admm : Array[Double],
   y_full_admm : Array[Double],
   refine_steps~ : Int32 = 3,
+  use_amd~ : Bool = true,
 ) -> (Array[Double], Array[Double], Bool) {
   let m_tot = can.a_full.nrows
   let (base_rp, base_rd, base_sc) = eval_kkt_quality(can, x_admm, y_full_admm)
@@ -247,7 +250,7 @@ pub fn polish_solution(
     }
 
     let (x_cand, y_act) = solve_active_kkt(
-      can, p_upper, active_rows, active_rhs, best_x, best_y, refine_steps,
+      can, p_upper, active_rows, active_rhs, best_x, best_y, refine_steps, use_amd,
     )
     let y_cand = Array::make(m_tot, 0.0)
     let mut worst_sign_row = -1

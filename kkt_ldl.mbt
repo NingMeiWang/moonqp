@@ -1,13 +1,17 @@
 ///|
-/// Sparse Quasi-Definite `L D L^T` factorization engine (QDLDL algorithm).
+/// Sparse Quasi-Definite `L D L^T` factorization engine (QDLDL algorithm) with
+/// Approximate Minimum Degree (AMD) fill-reducing symmetric permutation.
 /// Factors symmetric quasi-definite KKT matrices of the form:
-///   [ P + sigma * I_n       A^T         ]
-///   [       A          -diag(rho)^{-1}  ]
-/// without pivoting, reusing the symbolic elimination tree across adaptive `rho` updates.
+///   P * [ P + sigma * I_n       A^T         ] * P^T = L D L^T
+///       [       A          -diag(rho)^{-1}  ]
+/// without pivoting, reusing the symbolic elimination tree and permutation across
+/// adaptive `rho` updates.
 #derive(Debug)
 pub(all) struct QdldlFactor {
   dim : Int32
   n_pos : Int32
+  perm : Array[Int32]
+  inv_perm : Array[Int32]
   etree : Array[Int32]
   l_col_ptr : Array[Int32]
   l_row_idx : Array[Int32]
@@ -16,6 +20,7 @@ pub(all) struct QdldlFactor {
   d_inv : Array[Double]
   mut k_upper : CscMatrix
   k_diag_map : Array[Int32]
+  work : Array[Double]
 }
 
 ///|
@@ -56,12 +61,15 @@ fn qdldl_symbolic(k_upper : CscMatrix) -> (Array[Int32], Array[Int32]) {
 
 ///|
 /// Perform numeric `L D L^T` factorization into pre-allocated `QdldlFactor` arrays.
-/// When `enforce_quasidef` is true, applies OSQP dynamic pivot regularization (`1e-12`)
-/// keeping the first `n_pos` pivots positive and the last `dim - n_pos` pivots negative.
+/// When `enforce_quasidef` is true, applies OSQP dynamic pivot regularization (`reg_eps`)
+/// keeping original primal pivots (`perm[k] < n_pos`) strictly positive and dual pivots
+/// (`perm[k] >= n_pos`) strictly negative (guaranteed by Vanderbei's SQD theorem under
+/// any symmetric permutation `P K P^T`).
 /// When `enforce_quasidef` is false (pure SPD inertia test), returns `false` immediately
 /// if any pivot is `<= 0.0`.
 fn qdldl_numeric_into(
   k_upper : CscMatrix,
+  perm : Array[Int32],
   etree : Array[Int32],
   l_col_ptr : Array[Int32],
   l_row_idx : Array[Int32],
@@ -128,7 +136,7 @@ fn qdldl_numeric_into(
     }
 
     if enforce_quasidef {
-      if k < n_pos {
+      if perm[k] < n_pos {
         if diag_k < reg_eps {
           diag_k = reg_eps
         }
@@ -202,31 +210,85 @@ pub fn build_kkt_upper(
 }
 
 ///|
-/// Construct and factorize a quasi-definite KKT linear system.
-pub fn QdldlFactor::new(
+/// Find the value-array index of diagonal entry `(col, col)` inside an upper-triangular CSC matrix.
+fn find_upper_diag_index(k_upper : CscMatrix, col : Int32) -> Int32 {
+  let end_p = k_upper.col_ptr[col + 1]
+  let start_p = k_upper.col_ptr[col]
+  let mut p = end_p - 1
+  while p >= start_p {
+    if k_upper.row_idx[p] == col {
+      return p
+    }
+    p -= 1
+  }
+  start_p
+}
+
+///|
+/// Construct and factorize a quasi-definite KKT linear system with an explicit
+/// symmetric permutation `perm` (`perm[new_idx] = old_idx`). Falls back safely to
+/// natural identity ordering if `perm` is not a valid bijection on `0 ..< n + m`.
+pub fn QdldlFactor::new_with_perm(
   p_upper : CscMatrix,
   a_t : CscMatrix,
   sigma : Double,
   rho_inv : Array[Double],
+  perm : Array[Int32],
   reg_eps~ : Double = 1.0e-12,
 ) -> QdldlFactor {
   let n = p_upper.ncols
-  let (k_upper, k_diag_map) = build_kkt_upper(p_upper, a_t, sigma, rho_inv)
-  let dim = k_upper.ncols
+  let m = a_t.ncols
+  let (k_orig, orig_diag_map) = build_kkt_upper(p_upper, a_t, sigma, rho_inv)
+  let dim = k_orig.ncols
+
+  let use_custom = is_valid_permutation(perm, dim)
+  let mut is_identity = true
+  if use_custom {
+    for k in 0..<dim {
+      if perm[k] != k {
+        is_identity = false
+        break
+      }
+    }
+  }
+
+  let (final_perm, inv_perm, k_upper, k_diag_map) = if use_custom &&
+    !is_identity {
+    let p_copy = perm.copy()
+    let inv = invert_permutation(p_copy)
+    let k_perm = permute_symmetric_upper(k_orig, p_copy)
+    let dmap = Array::make(m, 0)
+    for i in 0..<m {
+      let c = inv[n + i]
+      dmap[i] = find_upper_diag_index(k_perm, c)
+    }
+    (p_copy, inv, k_perm, dmap)
+  } else {
+    let id_perm = Array::make(dim, 0)
+    for k in 0..<dim {
+      id_perm[k] = k
+    }
+    (id_perm, id_perm.copy(), k_orig, orig_diag_map)
+  }
+
   let (etree, l_col_ptr) = qdldl_symbolic(k_upper)
   let total_lnz = l_col_ptr[dim]
   let l_row_idx = Array::make(total_lnz, 0)
   let l_values = Array::make(total_lnz, 0.0)
   let d = Array::make(dim, 1.0)
   let d_inv = Array::make(dim, 1.0)
+  let work = Array::make(dim, 0.0)
   ignore(
     qdldl_numeric_into(
-      k_upper, etree, l_col_ptr, l_row_idx, l_values, d, d_inv, n, true, reg_eps,
+      k_upper, final_perm, etree, l_col_ptr, l_row_idx, l_values, d, d_inv, n, true,
+      reg_eps,
     ),
   )
   {
     dim,
     n_pos: n,
+    perm: final_perm,
+    inv_perm,
     etree,
     l_col_ptr,
     l_row_idx,
@@ -235,12 +297,53 @@ pub fn QdldlFactor::new(
     d_inv,
     k_upper,
     k_diag_map,
+    work,
   }
 }
 
 ///|
+/// Construct and factorize a quasi-definite KKT linear system.
+/// When `use_amd` is true (default), applies Approximate Minimum Degree (AMD)
+/// fill-reducing ordering before symbolic and numeric `L D L^T` factorization.
+pub fn QdldlFactor::new(
+  p_upper : CscMatrix,
+  a_t : CscMatrix,
+  sigma : Double,
+  rho_inv : Array[Double],
+  reg_eps~ : Double = 1.0e-12,
+  use_amd~ : Bool = true,
+) -> QdldlFactor {
+  let n = p_upper.ncols
+  let m = a_t.ncols
+  let dim = n + m
+  if !use_amd || dim <= 2 {
+    let id_perm = Array::make(dim, 0)
+    for k in 0..<dim {
+      id_perm[k] = k
+    }
+    return QdldlFactor::new_with_perm(
+      p_upper,
+      a_t,
+      sigma,
+      rho_inv,
+      id_perm,
+      reg_eps~,
+    )
+  }
+  let (k_orig, _) = build_kkt_upper(p_upper, a_t, sigma, rho_inv)
+  let perm = amd_order(k_orig)
+  QdldlFactor::new_with_perm(p_upper, a_t, sigma, rho_inv, perm, reg_eps~)
+}
+
+///|
+/// Number of structural nonzeros in the strict lower-triangular factor `L`.
+pub fn QdldlFactor::l_nnz(self : QdldlFactor) -> Int32 {
+  self.l_values.length()
+}
+
+///|
 /// Update `-rho_inv` diagonal entries in-place and re-run fast numeric `L D L^T`
-/// factorization without recomputing symbolic `etree` or allocating memory.
+/// factorization without recomputing symbolic `etree`, AMD permutation, or allocating memory.
 pub fn QdldlFactor::update_rho_inv(
   self : QdldlFactor,
   rho_inv : Array[Double],
@@ -252,6 +355,7 @@ pub fn QdldlFactor::update_rho_inv(
   ignore(
     qdldl_numeric_into(
       self.k_upper,
+      self.perm,
       self.etree,
       self.l_col_ptr,
       self.l_row_idx,
@@ -266,35 +370,45 @@ pub fn QdldlFactor::update_rho_inv(
 }
 
 ///|
-/// Solve `K x = b` in-place (`x` initially holds `b` and is overwritten with `K^{-1} b`).
+/// Solve `K x = b` in-place (`x` initially holds `b` and is overwritten with `K^{-1} b`)
+/// using the permuted factorization `P K P^T = L D L^T` without heap allocation.
 pub fn QdldlFactor::solve_in_place(
   self : QdldlFactor,
   x : Array[Double],
 ) -> Unit {
   let n = self.dim
-  // 1. Forward substitution: L u = b
+  let w = self.work
+  // 0. Permute RHS: w = P * b
+  for k in 0..<n {
+    w[k] = x[self.perm[k]]
+  }
+  // 1. Forward substitution: L u = w
   for j in 0..<n {
-    let xj = x[j]
-    if xj != 0.0 {
+    let wj = w[j]
+    if wj != 0.0 {
       for p in self.l_col_ptr[j]..<self.l_col_ptr[j + 1] {
         let r = self.l_row_idx[p]
-        x[r] = x[r] - self.l_values[p] * xj
+        w[r] = w[r] - self.l_values[p] * wj
       }
     }
   }
   // 2. Diagonal scaling: D v = u
   for j in 0..<n {
-    x[j] = x[j] * self.d_inv[j]
+    w[j] = w[j] * self.d_inv[j]
   }
-  // 3. Backward substitution: L^T x = v
+  // 3. Backward substitution: L^T y = v
   let mut j = n - 1
   while j >= 0 {
-    let mut sum = x[j]
+    let mut sum = w[j]
     for p in self.l_col_ptr[j]..<self.l_col_ptr[j + 1] {
-      sum -= self.l_values[p] * x[self.l_row_idx[p]]
+      sum -= self.l_values[p] * w[self.l_row_idx[p]]
     }
-    x[j] = sum
+    w[j] = sum
     j -= 1
+  }
+  // 4. Unpermute solution: x = P^T * y
+  for k in 0..<n {
+    x[self.perm[k]] = w[k]
   }
 }
 
@@ -366,13 +480,23 @@ pub fn is_symmetric_psd(p_sym : CscMatrix, tol~ : Double = 1.0e-9) -> Bool {
     row_idx,
     values,
   }
-  let (etree, l_col_ptr) = qdldl_symbolic(shifted_upper)
+  let (perm, fac_upper) = if n > 2 {
+    let p = amd_order(shifted_upper)
+    (p, permute_symmetric_upper(shifted_upper, p))
+  } else {
+    let id_p = Array::make(n, 0)
+    for k in 0..<n {
+      id_p[k] = k
+    }
+    (id_p, shifted_upper)
+  }
+  let (etree, l_col_ptr) = qdldl_symbolic(fac_upper)
   let total_lnz = l_col_ptr[n]
   let l_row_idx = Array::make(total_lnz, 0)
   let l_values = Array::make(total_lnz, 0.0)
   let d = Array::make(n, 0.0)
   let d_inv = Array::make(n, 0.0)
   qdldl_numeric_into(
-    shifted_upper, etree, l_col_ptr, l_row_idx, l_values, d, d_inv, n, false, 0.0,
+    fac_upper, perm, etree, l_col_ptr, l_row_idx, l_values, d, d_inv, n, false, 0.0,
   )
 }

@@ -155,4 +155,243 @@ fn main {
   println(
     "    status=\{inf_sol.status} ||A^T dy||_inf=\{inf_cert.dual_kernel_residual} support=\{inf_cert.support_value} cert_valid=\{inf_cert.valid}",
   )
+
+  // 7. Wave-1 Benchmark: Primal-Dual Warm-Starting (Receding-Horizon MPC & Portfolio Rebalancing)
+  let mpc_cold = @moonqp.simulate_mpc_closed_loop_stats(
+    mpc_spec,
+    20,
+    warm_start=false,
+  )
+  let mpc_warm = @moonqp.simulate_mpc_closed_loop_stats(
+    mpc_spec,
+    20,
+    warm_start=true,
+  )
+  let mpc_save_pct = (
+      1.0 -
+      mpc_warm.total_iterations.to_double() /
+      mpc_cold.total_iterations.to_double()
+    ) *
+    100.0
+  let cfg_rt : @moonqp.QpConfig = {
+    ..@moonqp.QpConfig::default(),
+    eps_abs: 1.0e-5,
+    eps_rel: 1.0e-5,
+  }
+  let mpc_cold_rt = @moonqp.simulate_mpc_closed_loop_stats(
+    mpc_spec,
+    20,
+    warm_start=false,
+    config=cfg_rt,
+  )
+  let mpc_warm_rt = @moonqp.simulate_mpc_closed_loop_stats(
+    mpc_spec,
+    20,
+    warm_start=true,
+    config=cfg_rt,
+  )
+  let mpc_rt_save_pct = (
+      1.0 -
+      mpc_warm_rt.total_iterations.to_double() /
+      mpc_cold_rt.total_iterations.to_double()
+    ) *
+    100.0
+  // Warm steps 1..19 (excluding identical cold frame 0)
+  let mut rt_cold_tail = 0
+  let mut rt_warm_tail = 0
+  for s in 1..<20 {
+    rt_cold_tail += mpc_cold_rt.step_iterations[s]
+    rt_warm_tail += mpc_warm_rt.step_iterations[s]
+  }
+  let mpc_rt_tail_pct = (
+      1.0 - rt_warm_tail.to_double() / rt_cold_tail.to_double()
+    ) *
+    100.0
+
+  println("\n[7] Wave-1 Primal-Dual Warm-Starting Benchmarks:")
+  println(
+    "    MPC 20-step (eps=1e-8): cold=\{mpc_cold.total_iterations} -> warm=\{mpc_warm.total_iterations} iters (reduction=\{mpc_save_pct}%, verified=\{mpc_warm.all_verified})",
+  )
+  println(
+    "    MPC 20-step (eps=1e-5): cold=\{mpc_cold_rt.total_iterations} -> warm=\{mpc_warm_rt.total_iterations} iters (total -\{mpc_rt_save_pct}%, warm frames 1..19: \{rt_cold_tail} -> \{rt_warm_tail}, -\{mpc_rt_tail_pct}%, verified=\{mpc_warm_rt.all_verified})",
+  )
+
+  // Continuous 10-step Portfolio Rebalancing (smoothly drifting expected returns)
+  let mut reb_cold = 0
+  let mut reb_warm = 0
+  let mut reb_ws = @moonqp.WarmStart::empty()
+  for step in 0..<10 {
+    let shift = step.to_double() * 0.0025
+    let mu_t = [
+      mu[0] - shift,
+      mu[1] + 0.5 * shift,
+      mu[2] + 0.3 * shift,
+      mu[3] + 0.1 * shift,
+    ]
+    let pc = @moonqp.solve_markowitz_portfolio(
+      mu_t,
+      cov,
+      risk_aversion=3.0,
+      max_weight=0.60,
+    )
+    let pw = @moonqp.solve_markowitz_portfolio_warm(
+      mu_t,
+      cov,
+      reb_ws,
+      risk_aversion=3.0,
+      max_weight=0.60,
+    )
+    if step > 0 {
+      reb_cold += pc.iterations
+      reb_warm += pw.iterations
+    }
+    reb_ws = pw.warm_start
+  }
+  let reb_save_pct = (1.0 - reb_warm.to_double() / reb_cold.to_double()) * 100.0
+  println(
+    "    Portfolio Rebalancing (9 warm steps): cold=\{reb_cold} -> warm=\{reb_warm} iters (reduction=\{reb_save_pct}%)",
+  )
+
+  // 8. Wave-1 Benchmark: AMD Fill-Reducing Sparse KKT Ordering
+  println("\n[8] Wave-1 AMD Fill-Reducing Sparse KKT Ordering Benchmarks:")
+  // 8a. 50x50 Arrow-Head + 16 constraints
+  let ah_n = 50
+  let ah_m = 16
+  let ah_p_trips : Array[@moonqp.Triplet] = [{ row: 0, col: 0, val: 60.0, }]
+  for i in 1..<ah_n {
+    ah_p_trips.push({ row: i, col: i, val: 4.0, })
+    ah_p_trips.push({ row: 0, col: i, val: 0.5, })
+    ah_p_trips.push({ row: i, col: 0, val: 0.5, })
+  }
+  let ah_p = @moonqp.CscMatrix::from_triplets(ah_n, ah_n, ah_p_trips).to_upper_triangular()
+  let ah_a_trips : Array[@moonqp.Triplet] = []
+  for r in 0..<ah_m {
+    let c1 = 1 + r * 3
+    let c2 = if c1 + 1 < ah_n { c1 + 1 } else { ah_n - 1 }
+    ah_a_trips.push({ row: r, col: c1, val: 1.0, })
+    ah_a_trips.push({ row: r, col: c2, val: -0.5, })
+  }
+  let ah_at = @moonqp.CscMatrix::from_triplets(ah_m, ah_n, ah_a_trips).transpose()
+  let ah_rho = Array::make(ah_m, 0.25)
+  let ah_nat = @moonqp.QdldlFactor::new(
+    ah_p,
+    ah_at,
+    1.0e-4,
+    ah_rho,
+    use_amd=false,
+  )
+  let ah_amd = @moonqp.QdldlFactor::new(
+    ah_p,
+    ah_at,
+    1.0e-4,
+    ah_rho,
+    use_amd=true,
+  )
+  let ah_drop = (1.0 - ah_amd.l_nnz().to_double() / ah_nat.l_nnz().to_double()) *
+    100.0
+  println(
+    "    Arrow-Head (50+16 KKT): natural nnz(L)=\{ah_nat.l_nnz()} -> AMD nnz(L)=\{ah_amd.l_nnz()} (reduction=\{ah_drop}%)",
+  )
+
+  // 8b. 12x12 2D Grid Laplacian + 12 boundary constraints
+  let g = 12
+  let gn = g * g
+  let gp_trips : Array[@moonqp.Triplet] = []
+  for r in 0..<g {
+    for c in 0..<g {
+      let id = r * g + c
+      gp_trips.push({ row: id, col: id, val: 5.0, })
+      if c + 1 < g {
+        gp_trips.push({ row: id, col: id + 1, val: -1.0, })
+        gp_trips.push({ row: id + 1, col: id, val: -1.0, })
+      }
+      if r + 1 < g {
+        gp_trips.push({ row: id, col: id + g, val: -1.0, })
+        gp_trips.push({ row: id + g, col: id, val: -1.0, })
+      }
+    }
+  }
+  let gp_up = @moonqp.CscMatrix::from_triplets(gn, gn, gp_trips).to_upper_triangular()
+  let ga_trips : Array[@moonqp.Triplet] = []
+  for r in 0..<g {
+    ga_trips.push({ row: r, col: r * g, val: 1.0, })
+    ga_trips.push({ row: r, col: r * g + (g - 1), val: 1.0, })
+  }
+  let ga_at = @moonqp.CscMatrix::from_triplets(g, gn, ga_trips).transpose()
+  let grho = Array::make(g, 0.1)
+  let g_nat = @moonqp.QdldlFactor::new(
+    gp_up,
+    ga_at,
+    1.0e-5,
+    grho,
+    use_amd=false,
+  )
+  let g_amd = @moonqp.QdldlFactor::new(gp_up, ga_at, 1.0e-5, grho, use_amd=true)
+  let g_drop = (1.0 - g_amd.l_nnz().to_double() / g_nat.l_nnz().to_double()) *
+    100.0
+  println(
+    "    2D Grid 12x12 (144+12 KKT): natural nnz(L)=\{g_nat.l_nnz()} -> AMD nnz(L)=\{g_amd.l_nnz()} (reduction=\{g_drop}%)",
+  )
+
+  // 8c. Multi-stage LTI-MPC KKT (H=20, nx=2, nu=1 => 62 vars + 102 constraints = 164 KKT)
+  let mh = 20
+  let mq = @moonqp.QpModel::new(Minimize, name="mpc_h20_amd")
+  let mx : Array[Array[Int32]] = []
+  let mu_v : Array[Int32] = []
+  for t in 0..<=mh {
+    let v0 = mq.add_var("x_\{t}_0", lb=-3.0, ub=3.0)
+    let v1 = mq.add_var("x_\{t}_1", lb=-0.8, ub=0.8)
+    mq.add_quad_term(v0, v0, 10.0)
+    mq.add_quad_term(v1, v1, 1.0)
+    mx.push([v0, v1])
+  }
+  for t in 0..<mh {
+    let u0 = mq.add_var("u_\{t}", lb=-1.0, ub=1.0)
+    mq.add_quad_term(u0, u0, 0.1)
+    mu_v.push(u0)
+  }
+  for t in 0..<mh {
+    ignore(
+      mq.add_constraint(
+        "d0_\{t}",
+        [
+          (mx[t + 1][0], 1.0),
+          (mx[t][0], -1.0),
+          (mx[t][1], -0.2),
+          (mu_v[t], -0.02),
+        ],
+        Eq,
+        0.0,
+      ),
+    )
+    ignore(
+      mq.add_constraint(
+        "d1_\{t}",
+        [(mx[t + 1][1], 1.0), (mx[t][1], -1.0), (mu_v[t], -0.2)],
+        Eq,
+        0.0,
+      ),
+    )
+  }
+  let mcan = mq.to_canonical()
+  let m_rho = Array::make(mcan.a_full.nrows, 0.1)
+  let m_nat = @moonqp.QdldlFactor::new(
+    mcan.p_sym.to_upper_triangular(),
+    mcan.a_full.transpose(),
+    1.0e-6,
+    m_rho,
+    use_amd=false,
+  )
+  let m_amd = @moonqp.QdldlFactor::new(
+    mcan.p_sym.to_upper_triangular(),
+    mcan.a_full.transpose(),
+    1.0e-6,
+    m_rho,
+    use_amd=true,
+  )
+  let m_drop = (1.0 - m_amd.l_nnz().to_double() / m_nat.l_nnz().to_double()) *
+    100.0
+  println(
+    "    Multi-Stage MPC H=20 (62+102 KKT): natural nnz(L)=\{m_nat.l_nnz()} -> AMD nnz(L)=\{m_amd.l_nnz()} (reduction=\{m_drop}%)",
+  )
 }

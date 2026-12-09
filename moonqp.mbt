@@ -7,13 +7,14 @@
 ///
 /// Core components:
 /// - Compressed Sparse Column (`CscMatrix`) & Modified Ruiz Equilibration (`csc.mbt`)
-/// - Declarative `QpModel` DSL & shifted-LDL^T convexity validator (`model.mbt`)
-/// - Sparse quasi-definite LDL^T (`QdldlFactor`) KKT linear solver (`kkt_ldl.mbt`)
-/// - OSQP operator-splitting ADMM with adaptive rho & infeasibility/unboundedness rays (`admm.mbt`)
+/// - Approximate Minimum Degree (`amd_order`) fill-reducing symmetric ordering (`amd.mbt`)
+/// - Declarative `QpModel` DSL, `WarmStart`, & shifted-LDL^T convexity validator (`model.mbt`)
+/// - AMD-ordered sparse quasi-definite LDL^T (`QdldlFactor`) KKT linear solver (`kkt_ldl.mbt`)
+/// - OSQP operator-splitting ADMM with primal-dual warm start, adaptive rho, & certificates (`admm.mbt`)
 /// - Active-set equality KKT polishing with iterative refinement to ~1e-11 precision (`polish.mbt`)
 /// - Independent KKT, strong duality gap, and Farkas/recession certificate verifier (`verify.mbt`)
 /// - Maros-Meszaros `.qps` benchmark parser & serializer (`qps.mbt`)
-/// - Industrial domain wrappers: Markowitz Portfolio, LTI-MPC, Kernel/Linear SVM, NNLS & Lasso (`applications.mbt`)
+/// - Industrial domain wrappers: Markowitz Portfolio, receding-horizon LTI-MPC (`shift_mpc_warm_start`), Kernel/Linear SVM, NNLS & Lasso (`applications.mbt`)
 pub fn version() -> String {
   "0.1.0"
 }

@@ -99,6 +99,7 @@ pub(all) struct QpConfig {
   scaling_iters : Int32
   polish : Bool
   polish_refine_steps : Int32
+  use_amd : Bool
 }
 
 ///|
@@ -117,12 +118,69 @@ pub fn QpConfig::default() -> QpConfig {
     scaling_iters: 10,
     polish: true,
     polish_refine_steps: 3,
+    use_amd: true,
   }
 }
 
 ///|
+/// Primal-dual warm-start state `(primal, con_duals, var_duals)` and optional
+/// ADMM penalty parameter `rho` (`<= 0.0` falls back to `config.rho`).
+/// Mismatched dimensions or non-finite (`NaN` / `Inf`) inputs safely degrade to
+/// cold start or legal box / dual-cone projection without crashing or diverging.
+#derive(Debug)
+pub(all) struct WarmStart {
+  primal : Array[Double]
+  con_duals : Array[Double]
+  var_duals : Array[Double]
+  rho : Double
+}
+
+///|
+/// Create an empty `WarmStart` equivalent to cold-starting the solver.
+pub fn WarmStart::empty() -> WarmStart {
+  { primal: [], con_duals: [], var_duals: [], rho: 0.0, }
+}
+
+///|
+/// Construct a `WarmStart` from explicit primal and optional dual/penalty estimates.
+pub fn WarmStart::new(
+  primal : Array[Double],
+  con_duals~ : Array[Double] = [],
+  var_duals~ : Array[Double] = [],
+  rho~ : Double = 0.0,
+) -> WarmStart {
+  {
+    primal: primal.copy(),
+    con_duals: con_duals.copy(),
+    var_duals: var_duals.copy(),
+    rho,
+  }
+}
+
+///|
+/// Extract a primal-dual `WarmStart` directly from a previous `QpSolution`.
+/// Leaves `rho = 0.0` so the next solve starts with `config.rho` (OSQP convention).
+pub fn WarmStart::from_solution(sol : QpSolution) -> WarmStart {
+  {
+    primal: sol.values.copy(),
+    con_duals: sol.con_duals.copy(),
+    var_duals: sol.var_duals.copy(),
+    rho: 0.0,
+  }
+}
+
+///|
+/// Returns true if no primal or dual warm-start vectors are supplied.
+pub fn WarmStart::is_empty(self : WarmStart) -> Bool {
+  self.primal.length() == 0 &&
+  self.con_duals.length() == 0 &&
+  self.var_duals.length() == 0
+}
+
+///|
 /// Complete QP solution record including primal values, constraint & bound dual multipliers,
-/// strong duality diagnostics, polishing flag, and infeasibility / unboundedness certificates.
+/// strong duality diagnostics, polishing flag, final adapted `rho`, and infeasibility /
+/// unboundedness certificates.
 #derive(Debug)
 pub(all) struct QpSolution {
   status : SolveStatus
@@ -138,6 +196,7 @@ pub(all) struct QpSolution {
   dual_residual : Double
   iterations : Int32
   polished : Bool
+  final_rho : Double
 }
 
 ///|
@@ -478,4 +537,16 @@ pub fn QpModel::solve(
   config~ : QpConfig = QpConfig::default(),
 ) -> QpSolution {
   solve_qp(self, config~)
+}
+
+///|
+/// Solve the `QpModel` warm-started from a primal-dual `WarmStart` estimate.
+/// Mismatched dimensions or non-finite (`NaN`/`Inf`) entries safely fall back to
+/// cold start or legal box / dual-cone projection.
+pub fn QpModel::solve_warm(
+  self : QpModel,
+  warm_start : WarmStart,
+  config~ : QpConfig = QpConfig::default(),
+) -> QpSolution {
+  solve_qp_warm(self, warm_start, config~)
 }

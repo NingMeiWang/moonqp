@@ -6,9 +6,11 @@ import {
 }
 
 // Values
+pub fn amd_order(CscMatrix) -> Array[Int32]
+
 pub fn build_kkt_upper(CscMatrix, CscMatrix, Double, Array[Double]) -> (CscMatrix, Array[Int32])
 
-pub fn compute_efficient_frontier(Array[Double], Array[Array[Double]], Array[Double], max_weight? : Double, config? : QpConfig) -> Array[PortfolioResult]
+pub fn compute_efficient_frontier(Array[Double], Array[Array[Double]], Array[Double], max_weight? : Double, warm_start? : Bool, config? : QpConfig) -> Array[PortfolioResult]
 
 pub fn compute_ruiz_scaling(CscMatrix, Array[Double], CscMatrix, Array[Double], Array[Double], iters? : Int32) -> RuizScaling
 
@@ -16,31 +18,47 @@ pub fn eval_svm_kernel(SvmKernel, Array[Double], Array[Double]) -> Double
 
 pub fn fit_svm_dual(Array[Array[Double]], Array[Double], c_penalty? : Double, kernel? : SvmKernel, config? : QpConfig) -> SvmModel
 
+pub fn invert_permutation(Array[Int32]) -> Array[Int32]
+
 pub fn is_neg_inf(Double) -> Bool
 
 pub fn is_pos_inf(Double) -> Bool
 
 pub fn is_symmetric_psd(CscMatrix, tol? : Double) -> Bool
 
+pub fn is_valid_permutation(Array[Int32], Int32) -> Bool
+
 pub let neg_inf : Double
 
 pub fn parse_qps(String) -> Result[QpModel, String]
 
-pub fn polish_solution(CanonicalQp, Array[Double], Array[Double], refine_steps? : Int32) -> (Array[Double], Array[Double], Bool)
+pub fn permute_symmetric_upper(CscMatrix, Array[Int32]) -> CscMatrix
+
+pub fn polish_solution(CanonicalQp, Array[Double], Array[Double], refine_steps? : Int32, use_amd? : Bool) -> (Array[Double], Array[Double], Bool)
 
 pub let pos_inf : Double
 
-pub fn simulate_mpc_closed_loop(MpcSpec, Int32, config? : QpConfig) -> Array[(Array[Double], Array[Double])]
+pub fn shift_mpc_warm_start(MpcSpec, WarmStart) -> WarmStart
+
+pub fn simulate_mpc_closed_loop(MpcSpec, Int32, warm_start? : Bool, config? : QpConfig) -> Array[(Array[Double], Array[Double])]
+
+pub fn simulate_mpc_closed_loop_stats(MpcSpec, Int32, warm_start? : Bool, config? : QpConfig) -> MpcSimulationResult
 
 pub fn solve_lasso_qp(Array[Array[Double]], Array[Double], Double, lb? : Double, ub? : Double, config? : QpConfig) -> RegressionResult
 
 pub fn solve_lti_mpc(MpcSpec, config? : QpConfig) -> MpcResult
 
+pub fn solve_lti_mpc_warm(MpcSpec, WarmStart, config? : QpConfig) -> MpcResult
+
 pub fn solve_markowitz_portfolio(Array[Double], Array[Array[Double]], risk_aversion? : Double, min_return? : Double, max_weight? : Double, allow_short? : Bool, config? : QpConfig) -> PortfolioResult
+
+pub fn solve_markowitz_portfolio_warm(Array[Double], Array[Array[Double]], WarmStart, risk_aversion? : Double, min_return? : Double, max_weight? : Double, allow_short? : Bool, config? : QpConfig) -> PortfolioResult
 
 pub fn solve_nnls(Array[Array[Double]], Array[Double], l2_reg? : Double, upper_bound? : Double, config? : QpConfig) -> RegressionResult
 
 pub fn solve_qp(QpModel, config? : QpConfig) -> QpSolution
+
+pub fn solve_qp_warm(QpModel, WarmStart, config? : QpConfig) -> QpSolution
 
 pub fn vec_dot(Array[Double], Array[Double]) -> Double
 
@@ -126,6 +144,15 @@ pub(all) struct MpcResult {
   iterations : Int32
   duality_gap : Double
   verified : Bool
+  warm_start : WarmStart
+}
+
+#derive(@debug.Debug)
+pub(all) struct MpcSimulationResult {
+  history : Array[(Array[Double], Array[Double])]
+  step_iterations : Array[Int32]
+  total_iterations : Int32
+  all_verified : Bool
 }
 
 #derive(@debug.Debug)
@@ -155,8 +182,10 @@ pub(all) struct PortfolioResult {
   volatility : Double
   utility : Double
   risk_aversion : Double
+  iterations : Int32
   duality_gap : Double
   verified : Bool
+  warm_start : WarmStart
 }
 
 #derive(@debug.Debug)
@@ -173,6 +202,8 @@ pub(all) struct PrimalInfeasibilityReport {
 pub(all) struct QdldlFactor {
   dim : Int32
   n_pos : Int32
+  perm : Array[Int32]
+  inv_perm : Array[Int32]
   etree : Array[Int32]
   l_col_ptr : Array[Int32]
   l_row_idx : Array[Int32]
@@ -181,8 +212,11 @@ pub(all) struct QdldlFactor {
   d_inv : Array[Double]
   mut k_upper : CscMatrix
   k_diag_map : Array[Int32]
+  work : Array[Double]
 }
-pub fn QdldlFactor::new(CscMatrix, CscMatrix, Double, Array[Double], reg_eps? : Double) -> Self
+pub fn QdldlFactor::l_nnz(Self) -> Int32
+pub fn QdldlFactor::new(CscMatrix, CscMatrix, Double, Array[Double], reg_eps? : Double, use_amd? : Bool) -> Self
+pub fn QdldlFactor::new_with_perm(CscMatrix, CscMatrix, Double, Array[Double], Array[Int32], reg_eps? : Double) -> Self
 pub fn QdldlFactor::solve(Self, Array[Double]) -> Array[Double]
 pub fn QdldlFactor::solve_in_place(Self, Array[Double]) -> Unit
 pub fn QdldlFactor::update_rho_inv(Self, Array[Double], reg_eps? : Double) -> Unit
@@ -201,6 +235,7 @@ pub(all) struct QpConfig {
   scaling_iters : Int32
   polish : Bool
   polish_refine_steps : Int32
+  use_amd : Bool
 }
 pub fn QpConfig::default() -> Self
 
@@ -228,6 +263,7 @@ pub fn QpModel::set_obj_offset(Self, Double) -> Unit
 pub fn QpModel::set_quad_matrix(Self, Array[Array[Double]]) -> Unit
 pub fn QpModel::set_var_bounds(Self, Int32, Double, Double) -> Unit
 pub fn QpModel::solve(Self, config? : QpConfig) -> QpSolution
+pub fn QpModel::solve_warm(Self, WarmStart, config? : QpConfig) -> QpSolution
 pub fn QpModel::to_canonical(Self) -> CanonicalQp
 pub fn QpModel::to_qps_string(Self) -> String
 
@@ -246,6 +282,7 @@ pub(all) struct QpSolution {
   dual_residual : Double
   iterations : Int32
   polished : Bool
+  final_rho : Double
 }
 pub fn QpSolution::con_dual_of(Self, Int32) -> Double
 pub fn QpSolution::value_of(Self, Int32) -> Double
@@ -353,6 +390,18 @@ pub(all) struct UnboundedCertReport {
   recession_violation : Double
   linear_slope : Double
 }
+
+#derive(@debug.Debug)
+pub(all) struct WarmStart {
+  primal : Array[Double]
+  con_duals : Array[Double]
+  var_duals : Array[Double]
+  rho : Double
+}
+pub fn WarmStart::empty() -> Self
+pub fn WarmStart::from_solution(QpSolution) -> Self
+pub fn WarmStart::is_empty(Self) -> Bool
+pub fn WarmStart::new(Array[Double], con_duals? : Array[Double], var_duals? : Array[Double], rho? : Double) -> Self
 
 // Type aliases
 

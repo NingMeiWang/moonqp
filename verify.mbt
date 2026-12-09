@@ -370,7 +370,12 @@ pub fn verify_unbounded_cert(
       l_full: can.l_full,
       u_full: can.u_full,
     }
-    let feas_sol = admm_solve_canonical(feas_can, QpConfig::default(), false)
+    let feas_sol = admm_solve_canonical(
+      feas_can,
+      QpConfig::default(),
+      false,
+      WarmStart::empty(),
+    )
     feas_sol.status == Optimal && feas_sol.primal_residual <= tol * 10.0
   }
 
