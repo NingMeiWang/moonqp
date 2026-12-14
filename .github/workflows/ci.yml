@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  check-build-test:
+    name: MoonBit Check, Build & Test (wasm-gc / wasm / js)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install MoonBit toolchain
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Verify MoonBit toolchain version
+        run: |
+          moon version
+          moonc -v
+
+      - name: Static check (zero warnings) across wasm-gc, wasm, js
+        run: |
+          moon check --deny-warn --target wasm-gc
+          moon check --deny-warn --target wasm
+          moon check --deny-warn --target js
+
+      - name: Build artifacts across wasm-gc, wasm, js
+        run: |
+          moon build --target wasm-gc
+          moon build --target wasm
+          moon build --target js
+
+      - name: Run full test suite across wasm-gc, wasm, js
+        run: |
+          moon test --target wasm-gc
+          moon test --target wasm
+          moon test --target js
+
+      - name: Smoke-run showcase demo & Wave-2 Maros-Meszaros benchmark suite
+        run: |
+          moon run cmd/main
+          moon run cmd/bench

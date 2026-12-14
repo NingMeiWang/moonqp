@@ -1,0 +1,64 @@
+moonqp — Pure-MoonBit Convex Quadratic Programming (QP) Solver
+Copyright 2026 NingMeiWang
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+===========================================================================
+Algorithmic, Academic Literature, and Open-Source Reference Attributions
+===========================================================================
+
+`moonqp` is a 100% clean-room, pure-MoonBit implementation written from
+scratch with zero external FFI or copied third-party source code. Its
+algorithms, mathematical formulations, and benchmark suites draw upon and
+strictly comply with the licenses of the following published algorithms,
+academic papers, and open-source projects:
+
+1. OSQP (Operator Splitting Quadratic Program Solver)
+   - Reference: B. Stellato, G. Banjac, P. Goulart, A. Bemporad, and S. Boyd,
+     "OSQP: an operator splitting solver for quadratic programs",
+     Mathematical Programming Computation, 12(4):637-672, 2020.
+     https://osqp.org/
+   - License of upstream project: Apache License, Version 2.0
+   - Usage in moonqp: Clean-room pure-MoonBit implementation of the published
+     OSQP ADMM operator-splitting iterations, Modified Ruiz equilibration,
+     adaptive rho updates, active-set polishing, warm-starting, and primal/dual
+     infeasibility certificate criteria.
+
+2. QDLDL (Quasi-Definite Sparse LDL^T Factorization)
+   - Reference: P. Goulart, G. Banjac, and B. Stellato (OSQP / QDLDL),
+     building upon T. A. Davis, "Algorithm 849: A Concise Sparse Cholesky
+     Factorization Package" (LDL), ACM Trans. Math. Softw., 31(4):587-591, 2005,
+     and R. J. Vanderbei, "Symmetric Quasidefinite Matrices", SIAM J. Optim.,
+     5(1):100-113, 1995.
+     https://github.com/osqp/qdldl
+   - License of upstream project: Apache License, Version 2.0
+   - Usage in moonqp: Clean-room pure-MoonBit implementation of symbolic
+     elimination-tree (`etree`) construction, topological reach, and
+     quasi-definite numeric LDL^T factorization with in-place rho updates.
+
+3. AMD (Approximate Minimum Degree Fill-Reducing Ordering)
+   - Reference: P. R. Amestoy, T. A. Davis, and I. S. Duff,
+     "An Approximate Minimum Degree Ordering Algorithm",
+     SIAM J. Matrix Anal. Appl., 17(4):886-905, 1996; and
+     "Algorithm 837: AMD, An Approximate Minimum Degree Ordering Algorithm",
+     ACM Trans. Math. Softw., 30(3):381-388, 2004.
+   - License of SuiteSparse AMD: BSD-3-Clause
+   - Usage in moonqp: Clean-room pure-MoonBit implementation of the published
+     quotient-graph approximate minimum degree ordering algorithm (`amd.mbt`).
+
+4. Modified Ruiz Diagonal Equilibration
+   - Reference: D. Ruiz, "A scaling algorithm to equilibrate both rows and
+     columns norms in matrices", Technical Report RAL-TR-2001-034,
+     Rutherford Appleton Laboratory, 2001.
+
+5. Maros-Meszaros Convex QP Benchmark Collection & Hock-Schittkowski Suite
+   - Reference: I. Maros and C. Meszaros, "A Repository of Convex Quadratic
+     Programming Problems", Optimization Methods and Software, 11-12:671-681,
+     1999; W. Hock and K. Schittkowski, "Test Examples for Nonlinear
+     Programming Codes", Lecture Notes in Economics and Mathematical Systems
+     187, Springer, 1981; N. I. M. Gould, D. Orban, and P. L. Toint (CUTEst).
+   - Usage in moonqp: Standard published mathematical QP test formulations
+     (`HS21`, `HS35`, `HS35MOD`, `HS51`, `HS52`, `HS53`, `HS76`, `HS118`,
+     `TAME`, `ZECEVIC2`, `S268`, `LOTSCHD`, `QAFIRO`, `CVXQP1_S`, `CVXQP2_S`,
+     `CVXQP3_S`) encoded in pure-MoonBit `.qps` format for reproducible
+     accuracy and performance regression testing.

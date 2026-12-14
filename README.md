@@ -1,8 +1,8 @@
 # `ningmeiwang/moonqp` — Pure-MoonBit Convex Quadratic Programming (QP) Solver
 
-**100% Pure MoonBit · Zero FFI · Targets `wasm-gc` / `wasm` / `js` / `native` · Apache-2.0**
+**100% Pure MoonBit · Zero FFI · Targets `wasm-gc` / `wasm` / `js` · Apache-2.0**
 
-`moonqp` is an industrial-grade **Convex Quadratic Programming (`QP`)** optimization engine implemented from scratch in pure MoonBit, bringing the **OSQP** operator-splitting ADMM paradigm, **QDLDL** sparse quasi-definite $LDL^T$ factorization, **Modified Ruiz Equilibration**, **Proximal Active-Set KKT Polishing**, **Farkas / Recession Infeasibility Certificates**, and **Maros-Mészáros `.qps`** benchmarks to the MoonBit ecosystem.
+`moonqp` is an industrial-grade **Convex Quadratic Programming (`QP`)** optimization engine implemented from scratch in pure MoonBit, bringing the **OSQP** operator-splitting ADMM paradigm, **AMD-ordered QDLDL** sparse quasi-definite $LDL^T$ factorization, **Modified Ruiz Equilibration**, **Proximal Active-Set KKT Polishing**, **Farkas / Recession Infeasibility Certificates**, and **Maros-Mészáros `.qps`** standard benchmarks to the MoonBit ecosystem.
 
 ---
 
@@ -20,7 +20,7 @@ $$\begin{aligned}
 
 ---
 
-## 2. Ecosystem Positioning & Capability Boundary vs `Freon793/moonopt` / 生态定位与能力边界
+## 2. Ecosystem Positioning & Capability Boundary vs `Freon793/moonopt`
 
 In `mooncakes.io`, [`Freon793/moonopt`](https://mooncakes.io) provides Linear Programming (`LP`) and Mixed-Integer Linear Programming (`MILP`) for purely linear objectives $c^T x$. Prior to `moonqp`, `mooncakes.io` had **zero** Convex Quadratic Programming (`QP` / `OSQP` / `ADMM` / `QDLDL`) packages.
 
@@ -28,7 +28,7 @@ In `mooncakes.io`, [`Freon793/moonopt`](https://mooncakes.io) provides Linear Pr
 | :--- | :--- | :--- |
 | **Objective Function** | Purely linear $c^T x$ ($P = 0$) | Coupled positive semi-definite quadratic $\frac{1}{2} x^T P x + q^T x + c_0$ ($P \succeq 0$) |
 | **Geometry of Optimum** | Always at an extreme polyhedral vertex | Interior, face, or vertex governed by coupled KKT system $Px + q + A^T y = 0$ |
-| **Core Numerical Engine** | Simplex pivoting & integer Branch-and-Bound | Sparse Quasi-Definite $LDL^T$ (`QDLDL`) + Ruiz Equilibration + Operator-Splitting ADMM + Active-Set KKT Polishing |
+| **Core Numerical Engine** | Simplex pivoting & integer Branch-and-Bound | AMD-Ordered Sparse Quasi-Definite $LDL^T$ (`QDLDL`) + Ruiz Equilibration + OSQP ADMM + Active-Set KKT Polishing |
 | **Infeasibility & Unboundedness** | Simplex Phase I / unbounded column | Scale-invariant Farkas ray $\delta y$ ($A^T \delta y \approx 0, u^T \delta y_+ + l^T \delta y_- < 0$) & **Feasible-Anchor-Guarded** recession ray $\delta x$ |
 | **Standard File Format** | `.lp` / `.mps` | Maros-Mészáros **`.qps`** (`QUADOBJ` / `QMATRIX` / `RANGES` / `BOUNDS`) parser & lossless serializer |
 | **Unique Industrial Domains** | Discrete scheduling, knapsack, routing | **Markowitz Covariance Portfolio**, **Robotics LTI-MPC** (bridges `moonmcl`!), **Kernel/Linear SVM Dual**, **NNLS & Sparse $\ell_1$-Lasso** |
@@ -39,34 +39,59 @@ In `mooncakes.io`, [`Freon793/moonopt`](https://mooncakes.io) provides Linear Pr
 
 ---
 
-## 3. Architecture & Core Modules / 模块架构
+## 3. Repository Structure & Core Modules / 模块架构
 
-| File | Responsibility | Key Algorithms & Mathematical Guarantees |
+| Path | Responsibility | Key Algorithms & Mathematical Guarantees |
 | :--- | :--- | :--- |
 | [`csc.mbt`](./csc.mbt) | Sparse Linear Algebra & Preconditioning | Canonical Compressed Sparse Column (`CscMatrix`), duplicate-summing triplet builder, zero-alloc `matvec`/`tmatvec`, and **Modified Ruiz Diagonal Equilibration** |
 | [`amd.mbt`](./amd.mbt) | Fill-Reducing Sparse Matrix Ordering | **Amestoy-Davis-Duff Approximate Minimum Degree (`amd_order`)** quotient-graph permutation with O(1) degree buckets, dense-row deferral, and supervariable absorption |
 | [`kkt_ldl.mbt`](./kkt_ldl.mbt) | Quasi-Definite Sparse KKT Solver | **AMD-ordered QDLDL** (`P K P^T = L D L^T`) with symbolic `etree`, Davis `ereach`, Vanderbei SQD permuted pivot regularization, zero-alloc `update_rho_inv`, and Sylvester PSD inertia validator |
 | [`model.mbt`](./model.mbt) | Declarative `QpModel` & `WarmStart` DSL | Ergonomic builder for `Minimize`/`Maximize`, symmetric Hessian terms, range/equality constraints, `WarmStart` primal-dual state container, and canonical assembler |
-| [`admm.mbt`](./admm.mbt) | OSQP Operator-Splitting ADMM | Over-relaxation ($\alpha = 1.6$), sanitized primal-dual warm starting (`solve_qp_warm`) with NaN/Inf/dimension safety fallback, adaptive $\rho$, and Farkas / feasible-anchor unboundedness certificates |
-| [`polish.mbt`](./polish.mbt) | Active-Set KKT Solution Polishing | Proximal quasi-definite active-set KKT solver with monotone-guarded iterative refinement and anti-cycling active-set exchange (`1e-9 ~ 1e-14` precision) |
+| [`admm.mbt`](./admm.mbt) | OSQP Operator-Splitting ADMM | Over-relaxation ($\alpha = 1.6$), exact interior dual zeroing, sanitized primal-dual warm starting (`solve_qp_warm`) with NaN/Inf/dimension safety fallback, adaptive $\rho$, and Farkas / feasible-anchor unboundedness certificates |
+| [`polish.mbt`](./polish.mbt) | Active-Set KKT Solution Polishing | Proximal quasi-definite active-set KKT solver with monotone-guarded iterative refinement, conditioning fallback guard, and anti-cycling active-set exchange (`1e-11 ~ 1e-16` precision) |
 | [`verify.mbt`](./verify.mbt) | Independent Mathematical Verifier | `verify_qp` checks primal feasibility, dual stationarity, multiplier sign feasibility, complementarity, and **enforces True Strong Duality Gap inside `valid`**; plus `verify_primal_infeasible_cert` and `verify_unbounded_cert` |
-| [`qps.mbt`](./qps.mbt) | Maros-Mészáros `.qps` I/O | Full parser (`parse_qps`) & lossless serializer (`to_qps_string`) supporting `OBJSENSE`, `ROWS`, `COLUMNS`, `RHS`, `RANGES`, `BOUNDS`, `QUADOBJ`, and `QMATRIX` |
+| [`qps.mbt`](./qps.mbt) | Maros-Mészáros `.qps` I/O | Full parser (`parse_qps`) & lossless serializer (`to_qps_string`) supporting `OBJSENSE`, `OBJNAME`, `ROWS`, `COLUMNS`, `RHS`, `RANGES`, `BOUNDS` (`LO`/`UP`/`FX`/`FR`/`MI`/`PL`/`BV`), `QUADOBJ`, `QMATRIX`, `$` inline comments, and Fortran `D`/`d` exponents |
 | [`applications.mbt`](./applications.mbt) | 4 Industrial Domain Wrappers | Markowitz Efficient Frontier (warm-started), Discrete-Time LTI-MPC with **Bellman-costate receding-horizon shift (`shift_mpc_warm_start`)**, Kernel SVM, and Box-NNLS / $\ell_1$-Lasso QP |
+| [`benchmarks/`](./benchmarks) | Maros-Mészáros `.qps` Regression Suite | Pure-MoonBit 18-case `.qps` benchmark collection (`HS21`..`HS118`, `LOTSCHD`, `S268`, `QAFIRO`, `CVXQP1/2/3_S`) & automated blackbox tests |
+| [`cmd/main`](./cmd/main) | Industrial Showcase Demo CLI | One-click runnable demo (`moon run cmd/main`) covering all 4 industrial domains, HS21, Farkas certificates, warm-starting, and AMD |
+| [`cmd/bench`](./cmd/bench) | Wave-2 Batch Regression & Ablation CLI | One-click reproducible Maros-Mészáros `.qps` regression, AMD vs Natural ordering, and Warm-Start vs Cold-Start ablation runner (`moon run cmd/bench`) |
 
 ---
 
-## 4. Quickstart & Usage / 快速上手
+## 4. Installation, Quickstart & Reproducible Commands / 安装与快速上手
+
+### Installation
+
+**Prerequisites**: MoonBit toolchain `>= 1.0.0-rc1` (verified on `moon 0.1.20261126` / `moonc v1.0.0-rc1`).
 
 ```bash
-# Run all 36 blackbox KKT, AMD, warm-start, certificate, QPS, and domain tests (0 warnings)
-moon test
+# Clone from GitHub
+git clone https://github.com/NingMeiWang/moonqp.git
+cd moonqp
 
-# Run the live industrial showcase & Wave-1 AMD/Warm-Start benchmarks
+# (Once published to mooncakes.io in Wave 4)
+# moon add ningmeiwang/moonqp
+```
+
+### Run Demos, Benchmarks & Cross-Target Verification
+
+```bash
+# 1. Run all 44 blackbox unit, Maros-Meszaros .qps, roundtrip, AMD, and warm-start tests (0 warnings)
+moon test --target wasm-gc
+moon test --target wasm
+moon test --target js
+
+# 2. Run the industrial showcase demo
 moon run cmd/main
 
-# Verify cross-target portability (Wasm-GC, Wasm, JS)
+# 3. Run the Wave-2 Maros-Meszaros .qps batch regression & AMD/Warm-Start ablation suite
+moon run cmd/bench
+
+# 4. Static check & build across targets (0 warnings, 0 errors)
 moon check --target wasm-gc
+moon check --target wasm
 moon check --target js
+moon build --target wasm-gc
 ```
 
 ### Example 1: General Convex QP with Independent KKT & Strong Duality Verification
@@ -106,7 +131,7 @@ let spec : @moonqp.MpcSpec = {
   du_max: [0.6],
 }
 let mpc = @moonqp.solve_lti_mpc(spec)
-// mpc.status == Optimal, mpc.first_control[0] == 0.6, mpc.verified == true
+// mpc.status == Optimal, mpc.first_control[0] == 0.6, mpc.duality_gap < 1e-13, mpc.verified == true
 ```
 
 ### Example 3: Primal-Dual Warm-Starting & Receding-Horizon MPC Shift
@@ -115,14 +140,12 @@ let mpc = @moonqp.solve_lti_mpc(spec)
 // 1. General QP primal-dual warm start (NaN/Inf & dimension mismatch safely fall back to cold start)
 let sol0 = m0.solve()
 let ws = @moonqp.WarmStart::from_solution(sol0)
-let sol1 = m1.solve_warm(ws) // reuses scaled (x, z, y) with legal box & dual-cone projection
+let sol1 = m1.solve_warm(ws)
 
 // 2. Receding-horizon LTI-MPC with Bellman-costate shifted warm start
 let prev_res = @moonqp.solve_lti_mpc(spec_k)
 let shifted_ws = @moonqp.shift_mpc_warm_start(spec_k1, prev_res.warm_start)
 let next_res = @moonqp.solve_lti_mpc_warm(spec_k1, shifted_ws)
-
-// Or run a full warm-started closed-loop rollout with iteration telemetry:
 let sim = @moonqp.simulate_mpc_closed_loop_stats(spec_k, 20, warm_start=true)
 ```
 
@@ -132,59 +155,76 @@ let sim = @moonqp.simulate_mpc_closed_loop_stats(spec_k, 20, warm_start=true)
 // Enabled by default in QpConfig::default() (`use_amd: true`) and QdldlFactor::new (`use_amd=true`)
 let factor_amd = @moonqp.QdldlFactor::new(p_upper, a_t, 1.0e-6, rho_inv, use_amd=true)
 let factor_nat = @moonqp.QdldlFactor::new(p_upper, a_t, 1.0e-6, rho_inv, use_amd=false)
-// factor_amd.l_nnz() achieves up to 94.5% fill reduction vs natural order with ~1e-13 residual!
+// factor_amd.l_nnz() achieves up to 96.0% fill reduction vs natural order!
 ```
 
 ---
 
-## 5. Benchmark & Verification Summary / 实测精度、热启动加速与 AMD 填充消减
+## 5. Wave-2 Benchmark & Ablation Summary / 基准测试与消融实测
 
-Measured directly via `moon run cmd/main` and `moon test` (`moon 0.1.20261126`, **36/36 tests passed, 0 warnings**):
+Full 27-case regression tables, SciPy cross-verification, and root-cause analyses are documented in [`docs/BENCHMARK_REPORT.md`](./docs/BENCHMARK_REPORT.md). Reproduce all numbers via `moon run cmd/bench` and `moon test` (**44/44 tests passed, 0 warnings across `wasm-gc`, `wasm`, `js`**):
 
-### 5.1 Core KKT Precision & Certificate Verification
+### 5.1 Maros-Mészáros `.qps` Batch Regression Highlights (18/18 PASS · 18/18 Polished · 18/18 Lossless Roundtrip)
 
-| Benchmark / Domain Case | Problem Structure | Primal / Dual Residual | Strong Duality Gap | Independent Verifier |
-| :--- | :--- | :--- | :--- | :--- |
-| **OSQP 2D Canonical QP** | $n=2$, equality + box bounds | `< 1.0e-15` | `0.0` | `verify_qp(1e-9) == true` |
-| **Maros-Mészáros `HS21` (`.qps`)** | `.qps` parse + box + linear $\ge$ | `1.98e-30` | `1.42e-14` | `verify_qp(1e-8) == true` |
-| **Markowitz Efficient Frontier** | 4-asset $\Sigma \succ 0$, $\sum w = 1$, cap $0.6$ | `< 1.0e-15` | `0.0 ~ 1.39e-17` | `verify_qp(1e-5) == true` |
-| **Robotics LTI-MPC ($N=12$)** | 36 vars, dynamics + state/input/slew box | `2.6e-8` | `8.22e-8` | `verify_qp(1e-5) == true` |
-| **Nonlinear XOR RBF-SVM Dual** | Mercer RBF Gram QP, $y^T \alpha = 0$ | `< 1.0e-15` | `0.0` (`4/4` acc) | `verify_qp(1e-5) == true` |
-| **Sparse $\ell_1$-Lasso Split QP** | Rank-deficient PSD Hessian $\begin{bmatrix} A^T A & -A^T A \\ -A^T A & A^T A \end{bmatrix}$ | `< 1.0e-15` | `0.0` (exact zeros) | `verify_qp(1e-5) == true` |
-| **Simultaneous Primal & Dual Infeasible** | $\min -x_1 \text{ s.t. } x_1 \ge 0, 2 \le x_2 \le 1$ | Farkas $\|A^T \delta y\|_\infty < 10^{-7}$ | Rejects false `Unbounded` | `verify_primal_infeasible_cert == true` |
+| Problem | Dim ($n, m$) | Iters | Polished | `moonqp` Objective | Reference Objective | Primal / Dual Res | Strong Duality Gap | `verify_qp` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`HS21`** | $(2, 1)$ | `70` | `true` | `-99.96` | `-99.96` | `0.0 / 1.98e-30` | `1.42e-14` | PASS |
+| **`HS35` / `HS35MOD`** | $(3, 1)$ | `40 / 40` | `true` | `0.111111111111 / 0.25` | `1/9 / 0.25` | `≤ 1.1e-16 / 7.8e-16` | `≤ 3.1e-15` | PASS |
+| **`HS51` / `HS52` / `HS53`** | $(5, 3)$ | `50 / 40 / 35` | `true` | `0.0 / 5.32664756 / 4.09302326` | `0 / 1859/349 / 176/43` | `≤ 8.9e-16 / 2.2e-15` | `≤ 2.2e-15` | PASS |
+| **`HS76` / `TAME` / `ZECEVIC2`** | $(4,3)$..$(2,2)$ | `60 / 50 / 100` | `true` | `-4.68181818 / 0.0 / -4.125` | `-103/22 / 0 / -4.125` | `≤ 2.2e-17 / 1.2e-15` | `≤ 8.9e-16` | PASS |
+| **`S268`** (ill-cond dense) | $(5, 5)$ | `1,330` | `true` | `0.0` | `0.0` | `0.0 / 7.28e-12` | `7.28e-12` | PASS |
+| **`LOTSCHD`** (rank-6 eqs) | $(12, 7)$ | `4,000` | `true` | `2398.4158914489` | `2398.4158914489` | `1.42e-14 / 7.11e-15` | `0.0` | PASS |
+| **`HS118`** (`RANGES`, $10^{-4}$ $P$) | $(15, 17)$ | `705` | `true` | `664.8204500000` | `664.82045` | `7.11e-15 / 2.22e-16` | `1.14e-13` | PASS |
+| **`QAFIRO`** (Netlib AFIRO+QP) | $(32, 27)$ | `380` | `true` | `-1.5907817939` | `-1.5907817939` | `6.11e-16 / 8.88e-16` | `8.88e-16` | PASS |
+| **`CVXQP1_S`** (CUTEst sparse) | $(100, 50)$ | `440` | `true` | `11590.71811943` | `11590.71812007` | `1.24e-14 / 3.41e-13` | `3.27e-11` | PASS |
+| **`CVXQP2_S`** (CUTEst sparse) | $(100, 25)$ | `65` | `true` | `8120.94047725` | `8120.94047744` | `5.48e-15 / 1.14e-13` | `5.46e-12` | PASS |
+| **`CVXQP3_S`** (CUTEst sparse) | $(100, 75)$ | `150` | `true` | `11943.43220231` | `11943.43220249` | `6.22e-14 / 3.41e-13` | `1.09e-11` | PASS |
+| **`QPS_FORMAT_STRESS` / `ILLCOND_1E10`** | $(4,1)$ / $(3,1)$ | `60 / 65` | `true` | `9.0 / -50004.50002` | `9.0 / -50004.50002` | `≤ 1.1e-13 / 6.8e-12` | `0.0` | PASS |
 
-### 5.2 Wave-1 Primal-Dual Warm-Starting Iteration Speedup
+- **Aggregate `.qps` Suite Accuracy**: **18/18 PASS**, max relative objective error **`5.55e-11`**, max primal residual **`1.14e-13`**, max dual residual **`7.28e-12`**, max duality gap **`3.27e-11`**.
+- **Structured & Certificate Suite**: **9/9 PASS** (`MPC_LTI_H12/H20`, `MARKOWITZ_6ASSET`, `SVM_RBF_XOR`, `LASSO_RANK_DEF`, `INFEAS_FARKAS`, `INFEAS_PRIMAL_DUAL`, `UNBOUNDED_RECESSION`, `NONCONVEX_SADDLE`).
 
-| Sequential Convex QP Workload | Cold-Start Iters | Warm-Start Iters | Iteration Reduction | KKT Verified |
-| :--- | :---: | :---: | :---: | :---: |
-| **Exact Repeat QP (`WarmStart::from_solution`)** | `50` | **`1`** | **-98.0% (50×)** | `100%` (`1e-8`) |
-| **20-Step Closed-Loop LTI-MPC (Warm Frames 1..19, `eps=1e-5`)** | `2,900` | **`1,216`** | **-58.1% (2.38×)** | `20/20` (`verify_qp`) |
-| **20-Step Closed-Loop LTI-MPC (All 20 Frames, `eps=1e-5`)** | `3,445` | **`1,761`** | **-48.9% (1.96×)** | `20/20` (`verify_qp`) |
-| **20-Step Closed-Loop LTI-MPC (Strict `eps=1e-8`)** | `6,515` | **`4,370`** | **-32.9% (1.49×)** | `20/20` (`verify_qp`) |
-| **10-Step Perturbed 8D Coupled QP (`eps=1e-8`)** | `500` | **`300`** | **-40.0% (1.67×)** | `10/10` (`1e-7`) |
-| **Markowitz Portfolio Rebalancing (9 Warm Steps, `eps=1e-8`)** | `430` | **`270`** | **-37.2% (1.59×)** | `10/10` (`verify_qp`) |
+### 5.2 AMD Sparse Ordering vs Natural Ordering Ablation (`P K P^T = L D L^T`)
 
-### 5.3 Wave-1 AMD Fill-Reducing Sparse KKT Ordering (`P K P^T = L D L^T`)
-
-| Sparse KKT Structure | KKT Dim ($n+m$) | Natural `nnz(L)` | AMD `nnz(L)` | Fill-In Reduction | Max Residual $\|Kx-b\|_\infty$ |
+| Sparse KKT Structure | KKT Dim ($n+m$) | Natural `nnz(L)` | AMD `nnz(L)` | Fill-In Reduction | Sparsity Ratio |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Arrow-Head Hub-and-Spoke KKT** | `50 + 16 = 66` | `1,769` | **`97`** | **-94.52% (18.2× sparser)** | `< 1.0e-12` (incl. `update_rho_inv`) |
-| **Multi-Stage LTI-MPC KKT ($H=20$)** | `62 + 102 = 164` | `3,490` | **`260`** | **-92.55% (13.4× sparser)** | `< 1.0e-12` (exact QP parity) |
-| **2D Grid Laplacian ($12 \times 12$) KKT** | `144 + 12 = 156` | `2,597` | **`1,050`** | **-59.57% (2.47× sparser)** | `< 1.0e-11` |
+| **Multi-Stage LTI-MPC ($H=40$)** | `122 + 202 = 324` | `12,980` | **`520`** | **-95.99%** | **24.96×** |
+| **Arrow-Head Hub-and-Spoke KKT** | `50 + 16 = 66` | `1,769` | **`97`** | **-94.52%** | **18.24×** |
+| **Multi-Stage LTI-MPC ($H=20$)** | `62 + 102 = 164` | `3,490` | **`260`** | **-92.55%** | **13.42×** |
+| **Maros-Mészáros `CVXQP3_S`** | `100 + 175 = 275` | `23,076` | **`1,963`** | **-91.49%** | **11.76×** |
+| **Maros-Mészáros `CVXQP1_S`** | `100 + 150 = 250` | `18,039` | **`1,616`** | **-91.04%** | **11.16×** |
+| **Maros-Mészáros `CVXQP2_S`** | `100 + 125 = 225` | `13,419` | **`1,318`** | **-90.18%** | **10.18×** |
+| **Maros-Mészáros `QAFIRO`** | `32 + 59 = 91` | `1,206` | **`175`** | **-85.49%** | **6.89×** |
+| **Maros-Mészáros `HS118`** | `15 + 32 = 47` | `337` | **`90`** | **-73.29%** | **3.74×** |
+| **2D Grid Laplacian ($12 \times 12$) KKT** | `144 + 12 = 156` | `2,597` | **`1,050`** | **-59.57%** | **2.47×** |
+
+### 5.3 Primal-Dual Warm-Starting vs Cold-Starting Ablation
+
+| Sequential Convex QP Workload | Cold-Start Iters | Warm-Start Iters | Iteration Reduction | Speedup | KKT Verified |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`CVXQP1_S` Exact Repeat (`100 vars, 50 eqs`)** | `440` | **`1`** | **-99.77%** | **440.0×** | `100%` (`1e-8`) |
+| **Parametric `HS118` `.qps` Sweep (7 warm steps, adapted $\rho$)** | `7,565` | **`910`** | **-87.97%** | **8.31×** | `8/8` (`1e-8`) |
+| **20-Step Closed-Loop LTI-MPC (`eps=1e-5`, warm frames 1..19)** | `2,900` | **`1,172`** | **-59.59%** | **2.47×** | `20/20` (`verify_qp`) |
+| **20-Step Closed-Loop LTI-MPC (`eps=1e-5`, all 20 frames)** | `3,445` | **`1,717`** | **-50.16%** | **2.01×** | `20/20` (`verify_qp`) |
+| **6-Asset Markowitz Rebalancing (9 warm steps, `eps=1e-8`)** | `540` | **`315`** | **-41.67%** | **1.71×** | `10/10` (`verify_qp`) |
+| **20-Step Closed-Loop LTI-MPC (`eps=1e-8`, all 20 frames)** | `6,515` | **`4,375`** | **-32.85%** | **1.49×** | `20/20` (`verify_qp`) |
 
 ---
 
 ## 6. December 2026 Iteration Milestones / 十二月赛迭代进度
 
 - [x] **Baseline (`2026-12-03`)**: Pure-MoonBit CSC, Modified Ruiz equilibration, QDLDL, OSQP ADMM, active-set KKT polishing, Farkas/anchor-guarded unboundedness certificates, `.qps` parser/serializer, 4 industrial wrappers (`28/28` tests, 0 warnings).
-- [x] **Wave 1 (`2026-12-09`)**:
-  - **Primal-Dual Warm-Starting (`WarmStart`, `solve_qp_warm`, `QpModel::solve_warm`)** with NaN/Inf/dimension safety fallback, legal box/dual-cone projection, and **Bellman-costate receding-horizon MPC shift (`shift_mpc_warm_start`, `simulate_mpc_closed_loop_stats`)** — up to **-58.1%** MPC warm-frame iteration reduction (**2.38×** speedup).
-  - **Amestoy-Davis-Duff AMD Fill-Reducing Ordering (`amd.mbt`)** seamlessly integrated into `QdldlFactor` (with Vanderbei SQD permuted pivot regularization and zero-alloc `update_rho_inv`) and `is_symmetric_psd` — **-94.5%** `nnz(L)` on Arrow-Head, **-92.6%** on Multi-Stage MPC, **-59.6%** on 2D Grid Laplacian (`36/36` tests, 0 warnings).
-- [ ] **Wave 2 (`2026-12-15`)**: Maros-Mészáros `.qps` standard benchmark suite batch regression & automated performance report.
+- [x] **Wave 1 (`2026-12-09`)**: Primal-Dual Warm-Starting (`WarmStart`, `solve_qp_warm`, Bellman-costate `shift_mpc_warm_start`) & Amestoy-Davis-Duff AMD Fill-Reducing Ordering (`amd.mbt`) integrated into `QdldlFactor` and `is_symmetric_psd` (`36/36` tests, 0 warnings).
+- [x] **Wave 2 (`2026-12-14`)**:
+  - Built pure-MoonBit 18-case **Maros-Mészáros `.qps` standard benchmark suite** (`benchmarks/` + `cmd/bench`, 18/18 PASS, 18/18 polished to `1e-11 ~ 1e-16`, 18/18 lossless roundtrip) + 9-case structured industrial/certificate suite.
+  - Fixed 3 deep numerical/parser edge cases uncovered by batch regression: exact interior ADMM dual zeroing (`admm.mbt`), AMD tiny-$\delta$ polishing conditioning guard (`polish.mbt`), and MPS/QPS parser hardening (`qps.mbt`).
+  - Published reproducible [`docs/BENCHMARK_REPORT.md`](./docs/BENCHMARK_REPORT.md) with AMD (-73% to -96% fill-in) & Warm-Start (-33% to -99.8% iters) ablations, added GitHub Actions CI across `wasm-gc`/`wasm`/`js`, and added [`NOTICE`](./NOTICE) (`44/44` tests, 0 warnings).
 - [ ] **Wave 3 (`2027-01`)**: Portfolio turnover/tracking-error models, `moonmcl` mobile robot trajectory-tracking integration, `mooncakes.io` release & Wasm-GC interactive showcase.
 
 ---
 
-## License
+## 7. License & Algorithmic Attribution / 开源协议与参考文献
 
-Licensed under the [Apache License, Version 2.0](./LICENSE).
+`moonqp` is a 100% clean-room pure-MoonBit implementation licensed under the [Apache License, Version 2.0](./LICENSE).
+
+Full algorithm, academic paper, and upstream license compliance attributions — including **OSQP** (Stellato et al., *MPC* 2020, Apache-2.0), **QDLDL** (Goulart/Banjac/Davis, Apache-2.0), **AMD** (Amestoy-Davis-Duff, *SIAM J. Matrix Anal. Appl.* 1996 / *ACM TOMS* 2004, BSD-3-Clause), **Modified Ruiz Equilibration** (Ruiz 2001), and the **Maros-Mészáros / Hock-Schittkowski / CUTEst** QP benchmark formulations — are recorded in [`NOTICE`](./NOTICE).
