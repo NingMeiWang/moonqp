@@ -104,95 +104,111 @@ fn solve_active_kkt(
 
   let delta = 1.0e-9
   let rho_inv = Array::make(m_act, delta)
-  let factor = QdldlFactor::new(
-    p_upper,
-    a_act_t,
-    delta,
-    rho_inv,
-    reg_eps=1.0e-13,
-    use_amd~,
-  )
+  let solve_with_ordering = fn(
+    ord_amd : Bool,
+  ) -> (Array[Double], Array[Double], Double) {
+    let factor = QdldlFactor::new(
+      p_upper,
+      a_act_t,
+      delta,
+      rho_inv,
+      reg_eps=1.0e-13,
+      use_amd=ord_amd,
+    )
 
-  // Pass 0: Proximal KKT step anchored at (x_anchor, y_full_anchor)
-  let w = Array::make(n + m_act, 0.0)
-  for j in 0..<n {
-    w[j] = -can.q[j] + delta * x_anchor[j]
-  }
-  for k in 0..<m_act {
-    let r = active_rows[k]
-    w[n + k] = active_rhs[k] - delta * y_full_anchor[r]
-  }
-  factor.solve_in_place(w)
-
-  let rhs = Array::make(n + m_act, 0.0)
-  let w_cand = Array::make(n + m_act, 0.0)
-  let x_tmp = Array::make(n, 0.0)
-  let y_tmp = Array::make(m_act, 0.0)
-  let px = Array::make(n, 0.0)
-  let aty = Array::make(n, 0.0)
-  let ax = Array::make(m_act, 0.0)
-
-  let compute_res = fn(vec : Array[Double], out_r : Array[Double]) -> Double {
+    // Pass 0: Proximal KKT step anchored at (x_anchor, y_full_anchor)
+    let w = Array::make(n + m_act, 0.0)
     for j in 0..<n {
-      x_tmp[j] = vec[j]
+      w[j] = -can.q[j] + delta * x_anchor[j]
     }
-    for k in 0..<m_act {
-      y_tmp[k] = vec[n + k]
-    }
-    can.p_sym.matvec_into(x_tmp, px)
-    a_act.tmatvec_into(y_tmp, aty)
-    a_act.matvec_into(x_tmp, ax)
-    let mut max_r = 0.0
-    for j in 0..<n {
-      let rj = -can.q[j] - px[j] - aty[j]
-      out_r[j] = rj
-      if rj.abs() > max_r {
-        max_r = rj.abs()
-      }
-    }
-    let delta_dual = 1.0e-12
     for k in 0..<m_act {
       let r = active_rows[k]
-      let rk = active_rhs[k] -
-        ax[k] +
-        delta_dual * (y_tmp[k] - y_full_anchor[r])
-      out_r[n + k] = rk
-      if rk.abs() > max_r {
-        max_r = rk.abs()
-      }
+      w[n + k] = active_rhs[k] - delta * y_full_anchor[r]
     }
-    max_r
-  }
+    factor.solve_in_place(w)
 
-  let mut cur_res = compute_res(w, rhs)
-  let dummy_r = Array::make(n + m_act, 0.0)
-  for _ in 0..<refine_steps {
-    if cur_res <= 1.0e-14 {
-      break
+    let rhs = Array::make(n + m_act, 0.0)
+    let w_cand = Array::make(n + m_act, 0.0)
+    let x_tmp = Array::make(n, 0.0)
+    let y_tmp = Array::make(m_act, 0.0)
+    let px = Array::make(n, 0.0)
+    let aty = Array::make(n, 0.0)
+    let ax = Array::make(m_act, 0.0)
+
+    let compute_res = fn(vec : Array[Double], out_r : Array[Double]) -> Double {
+      for j in 0..<n {
+        x_tmp[j] = vec[j]
+      }
+      for k in 0..<m_act {
+        y_tmp[k] = vec[n + k]
+      }
+      can.p_sym.matvec_into(x_tmp, px)
+      a_act.tmatvec_into(y_tmp, aty)
+      a_act.matvec_into(x_tmp, ax)
+      let mut max_r = 0.0
+      for j in 0..<n {
+        let rj = -can.q[j] - px[j] - aty[j]
+        out_r[j] = rj
+        if rj.abs() > max_r {
+          max_r = rj.abs()
+        }
+      }
+      let delta_dual = 1.0e-12
+      for k in 0..<m_act {
+        let r = active_rows[k]
+        let rk = active_rhs[k] -
+          ax[k] +
+          delta_dual * (y_tmp[k] - y_full_anchor[r])
+        out_r[n + k] = rk
+        if rk.abs() > max_r {
+          max_r = rk.abs()
+        }
+      }
+      max_r
     }
-    factor.solve_in_place(rhs)
-    for idx in 0..<(n + m_act) {
-      w_cand[idx] = w[idx] + rhs[idx]
-    }
-    let cand_res = compute_res(w_cand, dummy_r)
-    if cand_res < cur_res {
+
+    let mut cur_res = compute_res(w, rhs)
+    let dummy_r = Array::make(n + m_act, 0.0)
+    for _ in 0..<refine_steps {
+      if cur_res <= 1.0e-14 {
+        break
+      }
+      factor.solve_in_place(rhs)
       for idx in 0..<(n + m_act) {
-        w[idx] = w_cand[idx]
-        rhs[idx] = dummy_r[idx]
+        w_cand[idx] = w[idx] + rhs[idx]
       }
-      cur_res = cand_res
-    } else {
-      break
+      let cand_res = compute_res(w_cand, dummy_r)
+      if cand_res < cur_res {
+        for idx in 0..<(n + m_act) {
+          w[idx] = w_cand[idx]
+          rhs[idx] = dummy_r[idx]
+        }
+        cur_res = cand_res
+      } else {
+        break
+      }
     }
+
+    for j in 0..<n {
+      x_tmp[j] = w[j]
+    }
+    for k in 0..<m_act {
+      y_tmp[k] = w[n + k]
+    }
+    (x_tmp, y_tmp, cur_res)
   }
 
-  for j in 0..<n {
-    x_tmp[j] = w[j]
+  let (x_out, y_out, res_primary) = solve_with_ordering(use_amd)
+  if use_amd && res_primary > 1.0e-10 {
+    // Under tiny-delta polishing, AMD may eliminate a degree-1 dual pivot (-delta)
+    // before a tiny primal diagonal, causing pivot growth; primal-first fallback
+    // recovers full machine precision without affecting ADMM performance.
+    let (x_nat, y_nat, res_nat) = solve_with_ordering(false)
+    if res_nat < res_primary {
+      return (x_nat, y_nat)
+    }
   }
-  for k in 0..<m_act {
-    y_tmp[k] = w[n + k]
-  }
-  (x_tmp, y_tmp)
+  (x_out, y_out)
 }
 
 ///|
@@ -215,7 +231,9 @@ pub fn polish_solution(
   let mut polished = false
 
   // State per row: 0 = inactive, 2 = equality, -1 = active lower, 1 = active upper.
-  // In OSQP ADMM, y_i < 0 iff the final box projection clamped onto l_i, and y_i > 0 iff clamped onto u_i.
+  // Guard against floating-point roundoff on interior multipliers by requiring
+  // both nonzero dual signal and primal proximity to the bound.
+  let ax_admm = can.a_full.matvec(x_admm)
   let state = Array::make(m_tot, 0)
   for i in 0..<m_tot {
     let li = can.l_full[i]
@@ -223,9 +241,13 @@ pub fn polish_solution(
     let yi = y_full_admm[i]
     if !is_neg_inf(li) && !is_pos_inf(ui) && (ui - li).abs() <= 1.0e-12 {
       state[i] = 2
-    } else if !is_neg_inf(li) && yi < 0.0 {
+    } else if !is_neg_inf(li) &&
+      yi < -1.0e-11 &&
+      (ax_admm[i] - li).abs() <= 1.0e-2 * (1.0 + li.abs()) {
       state[i] = -1
-    } else if !is_pos_inf(ui) && yi > 0.0 {
+    } else if !is_pos_inf(ui) &&
+      yi > 1.0e-11 &&
+      (ui - ax_admm[i]).abs() <= 1.0e-2 * (1.0 + ui.abs()) {
       state[i] = 1
     }
   }

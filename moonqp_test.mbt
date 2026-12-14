@@ -1275,3 +1275,158 @@ test "36. WarmStart robustness: NaN, +/-Inf, mismatched dimensions, out-of-bound
     @moonqp.shift_mpc_warm_start(spec, @moonqp.WarmStart::new(bad_mpc_primal)).is_empty(),
   )
 }
+
+///|
+test "37. QPS parser hardening: inline $ comments, standalone MI (-inf,0], MI+PL, OBJNAME, multi-vector RHS/BOUNDS, D-notation, & exponent overflow" {
+  let src =
+    #|NAME          QPS_HARDEN
+    #|* Full-line comment
+    #|
+    #|OBJSENSE
+    #|    MAX
+    #|OBJNAME
+    #|    TARGET_OBJ
+    #|ROWS
+    #| N  EXTRA_FREE
+    #| N  TARGET_OBJ  $ inline comment
+    #| L  RNG1
+    #|COLUMNS
+    #|    X1        TARGET_OBJ  2.0D+00   RNG1      1.0d+00  $ Fortran D/d notation
+    #|    X2        TARGET_OBJ  -4.0e+00  RNG1      1.0
+    #|    X3        TARGET_OBJ  6.0
+    #|    X4        TARGET_OBJ  2.0
+    #|RHS
+    #|    RHS1      RNG1      2.0
+    #|    RHS2      RNG1      999.0     $ secondary RHS vector must be ignored
+    #|RANGES
+    #|    RNG1      RNG1      3.0       $ L row: [2 - 3, 2] = [-1, 2]
+    #|    RNG2      RNG1      100.0     $ secondary RANGES vector must be ignored
+    #|BOUNDS
+    #| MI BND1      X1                  $ standalone MI => (-inf, 0]
+    #| MI BND1      X2
+    #| PL BND1      X2                  $ MI + PL => (-inf, +inf)
+    #| FX BND1      X3        1.0
+    #| BV BND1      X4
+    #| UP BND2      X4        0.0       $ secondary BOUNDS vector must be ignored
+    #|QMATRIX
+    #|    X1        X1        -2.0
+    #|    X2        X2        -2.0
+    #|    X3        X3        -2.0
+    #|    X4        X4        -2.0
+    #|ENDATA
+  match @moonqp.parse_qps(src) {
+    Err(e) => fail("unexpected parse error: \{e}")
+    Ok(m) => {
+      let s = m.solve()
+      assert_eq(s.status, Optimal)
+      assert_true(s.polished)
+      assert_near(s.objective, 9.0, 1.0e-10)
+      assert_near(s.value_of(0), 0.0, 1.0e-10)
+      assert_near(s.value_of(1), -1.0, 1.0e-10)
+      assert_near(s.value_of(2), 1.0, 1.0e-10)
+      assert_near(s.value_of(3), 1.0, 1.0e-10)
+      assert_true(@moonqp.verify_qp(m, s, tol=1.0e-9).valid)
+    }
+  }
+
+  // Free (-inf, +inf) constraint row serializes as non-binding N row and roundtrips cleanly
+  let mf = @moonqp.QpModel::new(Minimize, name="free_row_rt")
+  let v0 = mf.add_var("v0", lb=-10.0, ub=10.0, obj=-4.0)
+  mf.add_quad_term(v0, v0, 2.0)
+  ignore(
+    mf.add_range_constraint(
+      "UNBOUNDED_ROW",
+      [(v0, 1.0)],
+      @moonqp.neg_inf,
+      @moonqp.pos_inf,
+    ),
+  )
+  match @moonqp.parse_qps(mf.to_qps_string()) {
+    Err(e) => fail("free-row roundtrip failed: \{e}")
+    Ok(mf2) => {
+      let sf2 = mf2.solve()
+      assert_eq(sf2.status, Optimal)
+      assert_near(sf2.value_of(0), 2.0, 1.0e-9)
+      assert_near(sf2.objective, -4.0, 1.0e-9)
+    }
+  }
+
+  // Overflow exponent must fail gracefully without looping or producing Inf
+  let bad_exp =
+    #|NAME          BAD_EXP
+    #|ROWS
+    #| N  OBJ
+    #|COLUMNS
+    #|    X1        OBJ       1.0e999999
+    #|ENDATA
+  assert_true(@moonqp.parse_qps(bad_exp) is Err(_))
+}
+
+///|
+test "38. Polishing precision guard & exact interior dual zeroing on tiny-Hessian coupled QPs under AMD" {
+  // Small-Hessian (2e-4) multistage coupled QP with active box + range + demand bounds (HS118 structure)
+  let m = @moonqp.QpModel::new(Minimize, name="tiny_hess_amd_polish")
+  let xs : Array[Int32] = []
+  for i in 0..<6 {
+    let lb = if i == 0 {
+      8.0
+    } else if i == 1 {
+      43.0
+    } else if i == 2 {
+      3.0
+    } else {
+      0.0
+    }
+    let ub = if i == 0 {
+      21.0
+    } else if i == 1 {
+      57.0
+    } else if i == 2 {
+      16.0
+    } else {
+      90.0
+    }
+    let cost = if i % 3 == 0 { 2.3 } else if i % 3 == 1 { 1.7 } else { 2.2 }
+    let h = if i % 3 == 2 { 3.0e-4 } else { 2.0e-4 }
+    let v = m.add_var("x_\{i}", lb~, ub~, obj=cost)
+    m.add_quad_term(v, v, h)
+    xs.push(v)
+  }
+  ignore(
+    m.add_range_constraint("ramp0", [(xs[3], 1.0), (xs[0], -1.0)], -7.0, 6.0),
+  )
+  ignore(
+    m.add_range_constraint("ramp1", [(xs[4], 1.0), (xs[1], -1.0)], -7.0, 7.0),
+  )
+  ignore(
+    m.add_range_constraint("ramp2", [(xs[5], 1.0), (xs[2], -1.0)], -7.0, 6.0),
+  )
+  ignore(
+    m.add_constraint(
+      "dem0",
+      [(xs[0], 1.0), (xs[1], 1.0), (xs[2], 1.0)],
+      Ge,
+      60.0,
+    ),
+  )
+  ignore(
+    m.add_constraint(
+      "dem1",
+      [(xs[3], 1.0), (xs[4], 1.0), (xs[5], 1.0)],
+      Ge,
+      50.0,
+    ),
+  )
+
+  let s_amd = m.solve(config={ ..@moonqp.QpConfig::default(), use_amd: true, })
+  let s_nat = m.solve(config={ ..@moonqp.QpConfig::default(), use_amd: false, })
+  assert_eq(s_amd.status, Optimal)
+  assert_eq(s_nat.status, Optimal)
+  assert_true(s_amd.polished)
+  assert_true(s_nat.polished)
+  assert_near(s_amd.objective, s_nat.objective, 1.0e-11)
+  let rep = @moonqp.verify_qp(m, s_amd, tol=1.0e-10)
+  assert_true(rep.valid)
+  assert_true(rep.primal_residual < 1.0e-12)
+  assert_true(rep.dual_residual < 1.0e-12)
+}

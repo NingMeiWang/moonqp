@@ -1,10 +1,18 @@
 ///|
-/// Split a line by ASCII whitespace into non-empty tokens.
+/// Strip inline `$` comments (MPS/QPS free-format convention) and split a line
+/// by ASCII whitespace into non-empty tokens.
 fn split_qps_ws(s : String) -> Array[String] {
   let out : Array[String] = []
   let cur = StringBuilder()
   let mut has = false
+  let mut in_quote = false
   for ch in s {
+    if ch == '\'' {
+      in_quote = !in_quote
+    }
+    if ch == '$' && !in_quote {
+      break
+    }
     if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
       if has {
         out.push(cur.to_string())
@@ -78,12 +86,20 @@ fn parse_qps_double(tok : String) -> Double? {
       has_exp = true
       i += 1
     }
-    if !has_exp {
+    if !has_exp || exp_val > 308 {
       return None
     }
     let mut scale = 1.0
-    for _ in 0..<exp_val {
-      scale *= 10.0
+    let mut base = 10.0
+    let mut e = exp_val
+    while e > 0 {
+      if e % 2 == 1 {
+        scale *= base
+      }
+      e = e / 2
+      if e > 0 {
+        base *= base
+      }
     }
     if exp_sign > 0 {
       val *= scale
@@ -140,6 +156,10 @@ pub fn parse_qps(text : String) -> Result[QpModel, String] {
   let var_lb : Array[Double] = []
   let var_ub : Array[Double] = []
   let has_explicit_lo : Array[Bool] = []
+  let has_explicit_up : Array[Bool] = []
+  let mut active_rhs_name = ""
+  let mut active_range_name = ""
+  let mut active_bound_name = ""
 
   let quad_entries : Array[(Int32, Int32, Double, Bool)] = []
 
@@ -154,6 +174,7 @@ pub fn parse_qps(text : String) -> Result[QpModel, String] {
         var_lb.push(0.0)
         var_ub.push(pos_inf)
         has_explicit_lo.push(false)
+        has_explicit_up.push(false)
         id
       }
     }
@@ -269,8 +290,19 @@ pub fn parse_qps(text : String) -> Result[QpModel, String] {
         idx += 2
       }
     } else if section == "RHS" {
-      // Handle both named RHS (`RHS1 row1 val1 ...`) and unnamed 2-token RHS (`row1 val1`)
-      let start_idx = if toks.length() % 2 == 1 { 1 } else { 0 }
+      // Handle both named RHS (`RHS1 row1 val1 ...`) and unnamed 2-token RHS (`row1 val1`).
+      // Per MPS/QPS convention, if multiple named RHS vectors exist, keep only the first one.
+      let start_idx = if toks.length() % 2 == 1 {
+        let rvec = toks[0]
+        if active_rhs_name.length() == 0 {
+          active_rhs_name = rvec
+        } else if rvec != active_rhs_name {
+          continue
+        }
+        1
+      } else {
+        0
+      }
       let mut idx = start_idx
       while idx + 1 < toks.length() {
         let rname = toks[idx]
@@ -286,7 +318,17 @@ pub fn parse_qps(text : String) -> Result[QpModel, String] {
         idx += 2
       }
     } else if section == "RANGES" {
-      let start_idx = if toks.length() % 2 == 1 { 1 } else { 0 }
+      let start_idx = if toks.length() % 2 == 1 {
+        let rvec = toks[0]
+        if active_range_name.length() == 0 {
+          active_range_name = rvec
+        } else if rvec != active_range_name {
+          continue
+        }
+        1
+      } else {
+        0
+      }
       let mut idx = start_idx
       while idx + 1 < toks.length() {
         let rname = toks[idx]
@@ -307,9 +349,24 @@ pub fn parse_qps(text : String) -> Result[QpModel, String] {
         btype == "MI" ||
         btype == "PL" ||
         btype == "BV" {
-        let cname = if toks.length() >= 3 { toks[2] } else { toks[1] }
-        (cname, Some(0.0))
+        if toks.length() >= 3 {
+          let bvec = toks[1]
+          if active_bound_name.length() == 0 {
+            active_bound_name = bvec
+          } else if bvec != active_bound_name {
+            continue
+          }
+          (toks[2], Some(0.0))
+        } else {
+          (toks[1], Some(0.0))
+        }
       } else if toks.length() >= 4 {
+        let bvec = toks[1]
+        if active_bound_name.length() == 0 {
+          active_bound_name = bvec
+        } else if bvec != active_bound_name {
+          continue
+        }
         (toks[2], parse_qps_double(toks[3]))
       } else if toks.length() == 3 {
         (toks[1], parse_qps_double(toks[2]))
@@ -327,6 +384,7 @@ pub fn parse_qps(text : String) -> Result[QpModel, String] {
         has_explicit_lo[vid] = true
       } else if btype == "UP" {
         var_ub[vid] = bval
+        has_explicit_up[vid] = true
         if bval < 0.0 && !has_explicit_lo[vid] {
           var_lb[vid] = neg_inf
         }
@@ -334,19 +392,26 @@ pub fn parse_qps(text : String) -> Result[QpModel, String] {
         var_lb[vid] = bval
         var_ub[vid] = bval
         has_explicit_lo[vid] = true
+        has_explicit_up[vid] = true
       } else if btype == "FR" {
         var_lb[vid] = neg_inf
         var_ub[vid] = pos_inf
         has_explicit_lo[vid] = true
+        has_explicit_up[vid] = true
       } else if btype == "MI" {
         var_lb[vid] = neg_inf
         has_explicit_lo[vid] = true
+        if !has_explicit_up[vid] {
+          var_ub[vid] = 0.0
+        }
       } else if btype == "PL" {
         var_ub[vid] = pos_inf
+        has_explicit_up[vid] = true
       } else if btype == "BV" {
         var_lb[vid] = 0.0
         var_ub[vid] = 1.0
         has_explicit_lo[vid] = true
+        has_explicit_up[vid] = true
       } else {
         return Err("Unsupported bound type '\{btype}' in QPS BOUNDS")
       }
@@ -476,8 +541,8 @@ pub fn QpModel::to_qps_string(self : QpModel) -> String {
       row_rhs_vals.push(c.lower)
       row_ranges.push(None)
     } else {
-      buf.write_string(" L  \{cname}\n")
-      row_types.push("L")
+      buf.write_string(" N  \{cname}\n")
+      row_types.push("N")
       row_rhs_vals.push(pos_inf)
       row_ranges.push(None)
     }

@@ -443,14 +443,13 @@ fn admm_solve_canonical(
       let v_k = z_rel + rho_inv[k] * y_hat[k]
       let lk = ruiz.scaled_l[k]
       let uk = ruiz.scaled_u[k]
-      let z_next = if !is_neg_inf(lk) && v_k < lk {
-        lk
+      let (z_next, y_next) = if !is_neg_inf(lk) && v_k < lk {
+        (lk, rho_vec[k] * (v_k - lk))
       } else if !is_pos_inf(uk) && v_k > uk {
-        uk
+        (uk, rho_vec[k] * (v_k - uk))
       } else {
-        v_k
+        (v_k, 0.0)
       }
-      let y_next = y_hat[k] + rho_vec[k] * (z_rel - z_next)
       dy_unscaled[k] = ruiz.e[k] * (y_next - y_hat[k])
       z_hat[k] = z_next
       y_hat[k] = y_next

@@ -1,0 +1,32 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "ningmeiwang/moonqp/benchmarks"
+
+import {
+  "ningmeiwang/moonqp",
+}
+
+// Values
+pub fn build_mpc_model_for_amd(Int32) -> @moonqp.QpModel
+
+pub fn build_qps_benchmark_suite() -> Array[QpsBenchCase]
+
+pub fn generate_cvxqp_qps(String, Int32, Int32) -> String
+
+pub fn generate_hs118_qps(Double) -> String
+
+// Errors
+
+// Types and methods
+pub(all) struct QpsBenchCase {
+  name : String
+  category : String
+  qps : String
+  ref_obj : Double
+  obj_tol : Double
+  kkt_tol : Double
+  roundtrip : Bool
+}
+
+// Type aliases
+
+// Traits
