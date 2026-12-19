@@ -1,0 +1,23 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "ningmeiwang/moonqp/playground"
+
+// Values
+pub fn get_preset_qps(String) -> String
+
+pub fn moonqp_version() -> String
+
+pub fn solve_markowitz_json(String) -> String
+
+pub fn solve_mpc_json(String) -> String
+
+pub fn solve_qps_json(String) -> String
+
+pub fn solve_standard_qp_json(String) -> String
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

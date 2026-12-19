@@ -1,0 +1,14 @@
+import {
+  "moonbitlang/core/json",
+  "ningmeiwang/moonqp",
+  "ningmeiwang/moonqp/benchmarks",
+}
+
+pkgtype(kind: "foreign_library")
+
+options(
+  link: {
+    "js": { "format": "esm" },
+    "wasm-gc": { "use-js-builtin-string": true },
+  },
+)

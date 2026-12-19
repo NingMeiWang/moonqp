@@ -9,12 +9,17 @@ on:
 
 jobs:
   check-build-test:
-    name: MoonBit Check, Build & Test (wasm-gc / wasm / js)
+    name: MoonBit Check, Build, Test & Playground Verify (wasm-gc / wasm / js)
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
 
       - name: Install MoonBit toolchain
         run: |
@@ -48,3 +53,8 @@ jobs:
         run: |
           moon run cmd/main
           moon run cmd/bench
+
+      - name: Build & end-to-end verify WebAssembly-GC / JS Playground artifacts
+        run: |
+          node scripts/build_playground.mjs
+          node scripts/verify_playground.mjs

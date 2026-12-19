@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="moonqp — Pure-MoonBit Convex Quadratic Programming (QP) Solver running live in your browser via WebAssembly-GC and JS." />
+  <title>moonqp — Interactive WebAssembly Convex QP Playground</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('moonqp-theme');
+        var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+        if (dark) document.documentElement.classList.add('dark');
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body class="tp-canvas">
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="#top" aria-label="moonqp home">
+        <svg class="brand-mark" viewBox="0 0 28 28" width="24" height="24" fill="none" aria-hidden="true">
+          <rect x="2" y="2" width="24" height="24" rx="4" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M7 20 C 11 8, 17 8, 21 20" stroke="var(--tp-accent-a)" stroke-width="1.8" stroke-linecap="round"/>
+          <line x1="6" y1="15.5" x2="22" y2="12" stroke="var(--tp-accent-b)" stroke-width="1.5" stroke-dasharray="2.5 2"/>
+          <circle cx="14" cy="13.7" r="2.2" fill="var(--tp-truth)"/>
+        </svg>
+        <span class="brand-name">moonqp</span>
+        <span class="brand-ver" id="header-version">v0.1.0</span>
+      </a>
+
+      <div class="header-actions">
+        <div class="runtime-switch" role="radiogroup" aria-label="MoonBit compiled runtime backend">
+          <button type="button" id="rt-wasm-gc" class="rt-btn" role="radio" aria-checked="true" data-backend="wasm-gc">Wasm-GC</button>
+          <button type="button" id="rt-js" class="rt-btn" role="radio" aria-checked="false" data-backend="js">JS ESM</button>
+        </div>
+
+        <button type="button" id="theme-toggle" class="ghost-btn" aria-label="Toggle color theme" title="Toggle light/dark theme">
+          <span class="theme-label" id="theme-label">Dark</span>
+        </button>
+
+        <a class="primary-btn" href="https://github.com/NingMeiWang/moonqp" target="_blank" rel="noopener noreferrer">
+          GitHub
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top" class="page-shell">
+    <!-- Hero / Editorial Masthead -->
+    <section class="hero tp-rise">
+      <div class="hero-meta">
+        <span class="tp-kicker">Pure MoonBit · OSQP ADMM · AMD QDLDL · Active-Set KKT Polish</span>
+        <span class="runtime-pill" id="runtime-status" aria-live="polite">Initializing MoonBit Wasm-GC engine…</span>
+      </div>
+      <h1 class="hero-title">
+        Convex Quadratic Programming, <span class="tp-mark">solved live</span> in WebAssembly.
+      </h1>
+      <p class="hero-lead">
+        Every primal-dual iterate, Modified Ruiz equilibration, AMD-ordered sparse <em>LDL<sup>T</sup></em> factorization, KKT polish step, and independent <code>verify_qp</code> strong-duality check runs natively inside your browser from compiled MoonBit—zero server calls, zero JavaScript mocks.
+      </p>
+    </section>
+
+    <!-- Scenario Selector (Figure-Ground Inversion) -->
+    <section class="scenario-band tp-rise" aria-label="Interactive scenarios">
+      <div class="scenario-grid" role="tablist" aria-label="Solver scenarios">
+        <button type="button" class="scenario-card is-active" role="tab" aria-selected="true" id="tab-markowitz" data-scenario="markowitz">
+          <span class="scenario-num">01</span>
+          <span class="scenario-kicker">Finance · Frontier</span>
+          <span class="scenario-title">Markowitz Portfolio</span>
+          <span class="scenario-sub">Warm-started 10-point Pareto risk–return curve</span>
+        </button>
+
+        <button type="button" class="scenario-card" role="tab" aria-selected="false" id="tab-mpc" data-scenario="mpc">
+          <span class="scenario-num">02</span>
+          <span class="scenario-kicker">Robotics · Control</span>
+          <span class="scenario-title">LTI-MPC Stabilization</span>
+          <span class="scenario-sub">Closed-loop trajectory, actuator bounds &amp; AMD fill-in</span>
+        </button>
+
+        <button type="button" class="scenario-card" role="tab" aria-selected="false" id="tab-hs21" data-scenario="hs21">
+          <span class="scenario-num">03</span>
+          <span class="scenario-kicker">Maros–Mészáros · QPS</span>
+          <span class="scenario-title">HS21 &amp; Benchmark Suite</span>
+          <span class="scenario-sub">Standard <code>.qps</code> parser &amp; Farkas certificates</span>
+        </button>
+
+        <button type="button" class="scenario-card" role="tab" aria-selected="false" id="tab-custom" data-scenario="custom">
+          <span class="scenario-num">04</span>
+          <span class="scenario-kicker">Live Editor · .qps / Matrix</span>
+          <span class="scenario-title">Custom QP Studio</span>
+          <span class="scenario-sub">Edit raw <code>.qps</code> or standard <em>(P, q, A, l, u)</em></span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Main Single-Shell Interactive Workbench -->
+    <section class="workbench-shell tp-rise" aria-live="polite">
+      <!-- Scenario 01: Markowitz -->
+      <div class="scenario-panel" id="panel-markowitz" role="tabpanel" aria-labelledby="tab-markowitz">
+        <div class="panel-split">
+          <div class="controls-pane">
+            <div class="pane-head">
+              <span class="tp-kicker">01 · Mean–Variance Parameters</span>
+              <h2 class="pane-title">Efficient Frontier Controls</h2>
+            </div>
+
+            <div class="control-stack">
+              <label class="field">
+                <div class="field-top">
+                  <span>Risk Aversion (<em>&gamma;</em>)</span>
+                  <output class="mono-val" id="mk-gamma-val">3.50</output>
+                </div>
+                <input type="range" id="mk-gamma" min="-0.5" max="1.6" step="0.02" value="0.54" />
+                <span class="field-hint">Minimize (&gamma;/2) w<sup>T</sup>&Sigma;w &minus; &mu;<sup>T</sup>w &nbsp;s.t. &Sigma;w<sub>i</sub> = 1</span>
+              </label>
+
+              <label class="field">
+                <div class="field-top">
+                  <span>Max Single-Asset Weight</span>
+                  <output class="mono-val" id="mk-maxw-val">60%</output>
+                </div>
+                <input type="range" id="mk-maxw" min="0.25" max="1.00" step="0.05" value="0.60" />
+                <span class="field-hint">Upper box constraint w<sub>i</sub> &le; w<sub>max</sub></span>
+              </label>
+
+              <div class="toggle-row">
+                <label class="check-field">
+                  <input type="checkbox" id="mk-warm" checked />
+                  <span>Primal-Dual Warm Start across frontier</span>
+                </label>
+                <label class="check-field">
+                  <input type="checkbox" id="mk-short" />
+                  <span>Allow Short Selling (&minus;w<sub>max</sub> &le; w<sub>i</sub>)</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="action-bar">
+              <button type="button" class="solve-btn" id="btn-solve-markowitz">Re-Solve Frontier</button>
+              <span class="ablation-note" id="mk-ablation">—</span>
+            </div>
+
+            <div class="sub-ledger">
+              <div class="sub-ledger-head">
+                <span class="tp-kicker">Optimal Allocation Weights (w*)</span>
+                <span class="mono-muted" id="mk-summary-line">—</span>
+              </div>
+              <div id="mk-weights-list" class="weight-bars"></div>
+            </div>
+          </div>
+
+          <div class="viz-pane">
+            <div class="pane-head">
+              <span class="tp-kicker">Pareto Risk–Return Geometry</span>
+              <h2 class="pane-title">Efficient Frontier &amp; Asset Scatter</h2>
+            </div>
+            <div class="svg-stage" id="mk-chart-host" aria-label="Markowitz efficient frontier SVG plot"></div>
+            <div class="viz-caption" id="mk-caption">
+              Solid curve: 10 real convex QPs solved sequentially by MoonBit OSQP + KKT polish. Diamonds: individual asset risk/return coordinates.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Scenario 02: LTI-MPC -->
+      <div class="scenario-panel is-hidden" id="panel-mpc" role="tabpanel" aria-labelledby="tab-mpc">
+        <div class="panel-split">
+          <div class="controls-pane">
+            <div class="pane-head">
+              <span class="tp-kicker">02 · Double-Integrator Mobile Robot</span>
+              <h2 class="pane-title">Receding-Horizon MPC Spec</h2>
+            </div>
+
+            <div class="control-stack">
+              <label class="field">
+                <div class="field-top">
+                  <span>Initial Position <em>x</em><sub>0</sub> (m)</span>
+                  <output class="mono-val" id="mpc-x0-val">-2.00</output>
+                </div>
+                <input type="range" id="mpc-x0" min="-3.2" max="3.2" step="0.1" value="-2.0" />
+              </label>
+
+              <label class="field">
+                <div class="field-top">
+                  <span>Prediction Horizon <em>N</em></span>
+                  <output class="mono-val" id="mpc-h-val">12</output>
+                </div>
+                <input type="range" id="mpc-h" min="6" max="24" step="1" value="12" />
+              </label>
+
+              <label class="field">
+                <div class="field-top">
+                  <span>Actuator Bound |<em>u</em>| &le; <em>u</em><sub>max</sub></span>
+                  <output class="mono-val" id="mpc-umax-val">1.00</output>
+                </div>
+                <input type="range" id="mpc-umax" min="0.4" max="1.8" step="0.1" value="1.0" />
+              </label>
+
+              <label class="field">
+                <div class="field-top">
+                  <span>Velocity Limit |<em>v</em>| &le; <em>v</em><sub>max</sub></span>
+                  <output class="mono-val" id="mpc-vmax-val">0.80</output>
+                </div>
+                <input type="range" id="mpc-vmax" min="0.4" max="1.6" step="0.05" value="0.80" />
+              </label>
+
+              <label class="field">
+                <div class="field-top">
+                  <span>Slew-Rate Bound |&Delta;<em>u</em>| &le; &Delta;<em>u</em><sub>max</sub></span>
+                  <output class="mono-val" id="mpc-dumax-val">0.60</output>
+                </div>
+                <input type="range" id="mpc-dumax" min="0.2" max="1.2" step="0.05" value="0.60" />
+              </label>
+
+              <div class="toggle-row">
+                <label class="check-field">
+                  <input type="checkbox" id="mpc-warm" checked />
+                  <span>Bellman-Costate Receding Warm Start</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="action-bar">
+              <button type="button" class="solve-btn" id="btn-solve-mpc">Simulate 24 Steps</button>
+              <span class="ablation-note" id="mpc-ablation">—</span>
+            </div>
+
+            <div class="sub-ledger tp-hatch">
+              <div class="sub-ledger-head">
+                <span class="tp-kicker">Sparse KKT Factorization (AMD vs Natural)</span>
+              </div>
+              <div class="telemetry-pair" id="mpc-amd-telemetry">—</div>
+            </div>
+          </div>
+
+          <div class="viz-pane">
+            <div class="pane-head">
+              <span class="tp-kicker">Closed-Loop State &amp; Control Time Series</span>
+              <h2 class="pane-title">Position, Velocity &amp; Actuator Trajectory</h2>
+            </div>
+            <div class="svg-stage" id="mpc-state-chart" aria-label="MPC state trajectory SVG plot"></div>
+            <div class="svg-stage svg-stage-compact" id="mpc-ctrl-chart" aria-label="MPC control input SVG plot"></div>
+            <div class="viz-caption" id="mpc-caption">
+              24 closed-loop frames (&Delta;t = 0.2s) solved online with per-frame KKT verification.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Scenario 03: Maros-Meszaros HS21 & Benchmark Suite -->
+      <div class="scenario-panel is-hidden" id="panel-hs21" role="tabpanel" aria-labelledby="tab-hs21">
+        <div class="bench-toolbar">
+          <div class="bench-chips" role="group" aria-label="Maros-Meszaros QPS presets">
+            <button type="button" class="chip is-active" data-preset="HS21">HS21</button>
+            <button type="button" class="chip" data-preset="HS35">HS35</button>
+            <button type="button" class="chip" data-preset="HS51">HS51</button>
+            <button type="button" class="chip" data-preset="HS76">HS76</button>
+            <button type="button" class="chip" data-preset="HS118">HS118</button>
+            <button type="button" class="chip" data-preset="QAFIRO">QAFIRO</button>
+            <button type="button" class="chip" data-preset="CVXQP1_S">CVXQP1_S (100 vars)</button>
+            <button type="button" class="chip" data-preset="QPS_ILLCOND_1E10">ILLCOND 1e10</button>
+            <button type="button" class="chip" data-preset="INFEASIBLE_FARKAS">INFEASIBLE (Farkas)</button>
+          </div>
+          <button type="button" class="ghost-btn" id="btn-edit-preset">Open in Custom Editor &rarr;</button>
+        </div>
+
+        <div class="panel-split">
+          <div class="controls-pane">
+            <div class="pane-head">
+              <span class="tp-kicker">03 · Maros–Mészáros .qps Source</span>
+              <h2 class="pane-title" id="hs21-model-title">HS21</h2>
+            </div>
+            <pre class="code-preview" id="hs21-qps-source"></pre>
+          </div>
+
+          <div class="viz-pane">
+            <div class="pane-head">
+              <span class="tp-kicker">Primal–Dual Solution &amp; KKT Certificate</span>
+              <h2 class="pane-title">Variables, Duals &amp; Constraint Activity</h2>
+            </div>
+            <div id="hs21-cert-banner" class="cert-banner is-hidden"></div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Variable</th>
+                    <th class="num">Primal x*</th>
+                    <th class="num">Bounds [lb, ub]</th>
+                    <th class="num">Bound Dual</th>
+                  </tr>
+                </thead>
+                <tbody id="hs21-vars-body"></tbody>
+              </table>
+            </div>
+            <div class="table-wrap table-gap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Constraint</th>
+                    <th class="num">Activity Ax*</th>
+                    <th class="num">Range [l, u]</th>
+                    <th class="num">Dual y*</th>
+                  </tr>
+                </thead>
+                <tbody id="hs21-cons-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Scenario 04: Custom .qps & Standard QP Studio -->
+      <div class="scenario-panel is-hidden" id="panel-custom" role="tabpanel" aria-labelledby="tab-custom">
+        <div class="bench-toolbar">
+          <div class="mode-switch" role="tablist" aria-label="Custom input format">
+            <button type="button" class="chip is-active" id="custom-mode-qps" data-cmode="qps">Raw .qps Text</button>
+            <button type="button" class="chip" id="custom-mode-std" data-cmode="std">Standard Matrix QP (P, q, A, l, u)</button>
+          </div>
+          <div class="bench-chips">
+            <button type="button" class="ghost-btn" id="btn-load-osqp-demo">Load OSQP Demo</button>
+            <button type="button" class="ghost-btn" id="btn-load-nonconvex">Test Non-Convex Saddle</button>
+            <button type="button" class="solve-btn" id="btn-solve-custom">Solve Now (Ctrl+Enter)</button>
+          </div>
+        </div>
+
+        <div class="panel-split">
+          <div class="controls-pane">
+            <div id="custom-qps-wrap">
+              <div class="pane-head">
+                <span class="tp-kicker">04A · Interactive .qps Editor</span>
+                <h2 class="pane-title">Edit &amp; Solve Live in MoonBit</h2>
+              </div>
+              <textarea id="custom-qps-input" class="code-editor" spellcheck="false" aria-label="QPS problem editor"></textarea>
+            </div>
+
+            <div id="custom-std-wrap" class="is-hidden">
+              <div class="pane-head">
+                <span class="tp-kicker">04B · Standard Convex QP JSON</span>
+                <h2 class="pane-title">min &frac12; x<sup>T</sup>Px + q<sup>T</sup>x &nbsp; s.t. l &le; Ax &le; u</h2>
+              </div>
+              <textarea id="custom-std-input" class="code-editor" spellcheck="false" aria-label="Standard QP JSON editor"></textarea>
+            </div>
+
+            <div id="custom-error" class="error-strip is-hidden" role="alert"></div>
+          </div>
+
+          <div class="viz-pane">
+            <div class="pane-head">
+              <span class="tp-kicker">Live Solver Output</span>
+              <h2 class="pane-title">Primal Variables &amp; Dual Multipliers</h2>
+            </div>
+            <div id="custom-cert-banner" class="cert-banner is-hidden"></div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Variable</th>
+                    <th class="num">Primal x*</th>
+                    <th class="num">Bounds [lb, ub]</th>
+                    <th class="num">Bound Dual</th>
+                  </tr>
+                </thead>
+                <tbody id="custom-vars-body"></tbody>
+              </table>
+            </div>
+            <div class="table-wrap table-gap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Constraint</th>
+                    <th class="num">Activity Ax*</th>
+                    <th class="num">Range [l, u]</th>
+                    <th class="num">Dual y*</th>
+                  </tr>
+                </thead>
+                <tbody id="custom-cons-body"></tbody>
+              </table>
+            </div>
+            <details class="qps-export is-hidden" id="custom-qps-export-box">
+              <summary class="tp-kicker">Generated Lossless .qps Serialization</summary>
+              <pre class="code-preview code-preview-sm" id="custom-qps-export-text"></pre>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Single Figure-Ground Inverted Climax Verdict & 8-Metric Architectural Ledger -->
+    <section class="verdict-block tp-rise" aria-label="Verified KKT solve telemetry">
+      <div class="verdict-spectrum" aria-hidden="true"></div>
+      <div class="verdict-top">
+        <div class="verdict-left">
+          <span class="tp-kicker verdict-kicker" id="v-context">LIVE MOONBIT SOLVER TELEMETRY</span>
+          <div class="verdict-headline-row">
+            <h2 class="verdict-objective" id="m-objective">—</h2>
+            <span class="verdict-status-word" id="m-status">Initializing</span>
+          </div>
+          <p class="verdict-summary" id="v-summary">
+            Waiting for compiled MoonBit WebAssembly-GC solver…
+          </p>
+        </div>
+        <div class="verdict-right">
+          <span class="tp-stamp verdict-stamp" id="m-verify-stamp">VERIFY_QP</span>
+          <div class="verdict-time">
+            <span class="verdict-time-num" id="m-solve-time">—</span>
+            <span class="verdict-time-unit">ms</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Hairline Single-Strip Metric Ledger (zero KPI box clutter) -->
+      <dl class="metric-ledger">
+        <div class="metric-cell">
+          <dt>Status</dt>
+          <dd id="l-status">—</dd>
+        </div>
+        <div class="metric-cell">
+          <dt>Objective</dt>
+          <dd id="l-objective">—</dd>
+        </div>
+        <div class="metric-cell">
+          <dt>ADMM Iters</dt>
+          <dd id="l-iters">—</dd>
+        </div>
+        <div class="metric-cell">
+          <dt>Polished</dt>
+          <dd id="l-polished">—</dd>
+        </div>
+        <div class="metric-cell">
+          <dt>Primal Res</dt>
+          <dd id="l-primal">—</dd>
+        </div>
+        <div class="metric-cell">
+          <dt>Dual Res</dt>
+          <dd id="l-dual">—</dd>
+        </div>
+        <div class="metric-cell">
+          <dt>Duality Gap</dt>
+          <dd id="l-gap">—</dd>
+        </div>
+        <div class="metric-cell">
+          <dt>verify_qp</dt>
+          <dd id="l-verify">—</dd>
+        </div>
+        <div class="metric-cell">
+          <dt>Solve Time</dt>
+          <dd id="l-time">—</dd>
+        </div>
+      </dl>
+    </section>
+
+    <footer class="site-footer">
+      <div class="footer-row">
+        <span><code>ningmeiwang/moonqp</code> · Apache-2.0 · 100% Pure MoonBit (Zero External CDN · Zero Server Backend)</span>
+        <span id="footer-engine-info">Engine: loading…</span>
+      </div>
+    </footer>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

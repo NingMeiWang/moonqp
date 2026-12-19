@@ -2,6 +2,8 @@
 
 **100% Pure MoonBit · Zero FFI · Targets `wasm-gc` / `wasm` / `js` · Apache-2.0**
 
+> **Live Browser WebAssembly-GC Playground**: [**https://ningmeiwang.github.io/moonqp/**](https://ningmeiwang.github.io/moonqp/) — Solve Markowitz efficient frontiers, closed-loop Robotics LTI-MPC trajectories, Maros-Mészáros `HS21`–`CVXQP1_S` `.qps` benchmarks, and custom QPs live in your browser with real compiled MoonBit Wasm-GC (~216 KB binary, automatic JS ESM fallback, zero external CDN, zero server backend).
+
 `moonqp` is an industrial-grade **Convex Quadratic Programming (`QP`)** optimization engine implemented from scratch in pure MoonBit, bringing the **OSQP** operator-splitting ADMM paradigm, **AMD-ordered QDLDL** sparse quasi-definite $LDL^T$ factorization, **Modified Ruiz Equilibration**, **Proximal Active-Set KKT Polishing**, **Farkas / Recession Infeasibility Certificates**, and **Maros-Mészáros `.qps`** standard benchmarks to the MoonBit ecosystem.
 
 ---
@@ -55,6 +57,7 @@ In `mooncakes.io`, [`Freon793/moonopt`](https://mooncakes.io) provides Linear Pr
 | [`benchmarks/`](./benchmarks) | Maros-Mészáros `.qps` Regression Suite | Pure-MoonBit 18-case `.qps` benchmark collection (`HS21`..`HS118`, `LOTSCHD`, `S268`, `QAFIRO`, `CVXQP1/2/3_S`) & automated blackbox tests |
 | [`cmd/main`](./cmd/main) | Industrial Showcase Demo CLI | One-click runnable demo (`moon run cmd/main`) covering all 4 industrial domains, HS21, Farkas certificates, warm-starting, and AMD |
 | [`cmd/bench`](./cmd/bench) | Wave-2 Batch Regression & Ablation CLI | One-click reproducible Maros-Mészáros `.qps` regression, AMD vs Natural ordering, and Warm-Start vs Cold-Start ablation runner (`moon run cmd/bench`) |
+| [`playground/`](./playground) & [`web/`](./web) | Live Browser Wasm-GC / JS Playground | `foreign_library` `#export_name` bridge compiling to a ~216 KB `wasm-gc` binary (`use-js-builtin-string`) + JS ESM fallback, powering the zero-CDN interactive Playground at [`https://ningmeiwang.github.io/moonqp/`](https://ningmeiwang.github.io/moonqp/) |
 
 ---
 
@@ -76,7 +79,7 @@ cd moonqp
 ### Run Demos, Benchmarks & Cross-Target Verification
 
 ```bash
-# 1. Run all 44 blackbox unit, Maros-Meszaros .qps, roundtrip, AMD, and warm-start tests (0 warnings)
+# 1. Run all 49 blackbox unit, Maros-Meszaros .qps, roundtrip, AMD, warm-start, and Playground bridge tests (0 warnings)
 moon test --target wasm-gc
 moon test --target wasm
 moon test --target js
@@ -88,10 +91,15 @@ moon run cmd/main
 moon run cmd/bench
 
 # 4. Static check & build across targets (0 warnings, 0 errors)
-moon check --target wasm-gc
-moon check --target wasm
-moon check --target js
+moon check --deny-warn --target wasm-gc
+moon check --deny-warn --target wasm
+moon check --deny-warn --target js
 moon build --target wasm-gc
+
+# 5. Build, verify & locally preview the interactive Wasm-GC / JS Playground
+node scripts/build_playground.mjs
+node scripts/verify_playground.mjs
+python -m http.server -d _site 8080   # then open http://127.0.0.1:8080/
 ```
 
 ### Example 1: General Convex QP with Independent KKT & Strong Duality Verification
@@ -189,7 +197,7 @@ let factor_nat = @moonqp.QdldlFactor::new(
 
 ## 5. Wave-2 Benchmark & Ablation Summary / 基准测试与消融实测
 
-Full 27-case regression tables, SciPy cross-verification, and root-cause analyses are documented in [`docs/BENCHMARK_REPORT.md`](./docs/BENCHMARK_REPORT.md). Reproduce all numbers via `moon run cmd/bench` and `moon test` (**44/44 tests passed, 0 warnings across `wasm-gc`, `wasm`, `js`**):
+Full 27-case regression tables, SciPy cross-verification, and root-cause analyses are documented in [`docs/BENCHMARK_REPORT.md`](./docs/BENCHMARK_REPORT.md). Reproduce all numbers via `moon run cmd/bench` and `moon test` (**49/49 tests passed, 0 warnings across `wasm-gc`, `wasm`, `js`**):
 
 ### 5.1 Maros-Mészáros `.qps` Batch Regression Highlights (18/18 PASS · 18/18 Polished · 18/18 Lossless Roundtrip)
 
