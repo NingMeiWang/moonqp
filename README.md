@@ -1,4 +1,4 @@
-# `ningmeiwang/moonqp` — Pure-MoonBit Convex Quadratic Programming (QP) Solver
+# `NingMeiWang/moonqp` — Pure-MoonBit Convex Quadratic Programming (QP) Solver
 
 **100% Pure MoonBit · Zero FFI · Targets `wasm-gc` / `wasm` / `js` · Apache-2.0**
 
@@ -26,7 +26,7 @@ $$\begin{aligned}
 
 In `mooncakes.io`, [`Freon793/moonopt`](https://mooncakes.io) provides Linear Programming (`LP`) and Mixed-Integer Linear Programming (`MILP`) for purely linear objectives $c^T x$. Prior to `moonqp`, `mooncakes.io` had **zero** Convex Quadratic Programming (`QP` / `OSQP` / `ADMM` / `QDLDL`) packages.
 
-| Dimension | `Freon793/moonopt` (LP / MILP) | `ningmeiwang/moonqp` (Convex QP) |
+| Dimension | `Freon793/moonopt` (LP / MILP) | `NingMeiWang/moonqp` (Convex QP) |
 | :--- | :--- | :--- |
 | **Objective Function** | Purely linear $c^T x$ ($P = 0$) | Coupled positive semi-definite quadratic $\frac{1}{2} x^T P x + q^T x + c_0$ ($P \succeq 0$) |
 | **Geometry of Optimum** | Always at an extreme polyhedral vertex | Interior, face, or vertex governed by coupled KKT system $Px + q + A^T y = 0$ |
@@ -73,7 +73,7 @@ git clone https://github.com/NingMeiWang/moonqp.git
 cd moonqp
 
 # (Once published to mooncakes.io in Wave 4)
-# moon add ningmeiwang/moonqp
+# moon add NingMeiWang/moonqp
 ```
 
 ### Run Demos, Benchmarks & Cross-Target Verification

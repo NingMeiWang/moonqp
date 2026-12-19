@@ -1,5 +1,5 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "ningmeiwang/moonqp"
+package "NingMeiWang/moonqp"
 
 import {
   "moonbitlang/core/debug",

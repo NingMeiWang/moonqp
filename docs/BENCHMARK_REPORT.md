@@ -1,6 +1,6 @@
 # `moonqp` Wave-2 Benchmark & Regression Report
 
-- **Package**: `ningmeiwang/moonqp` (`v0.1.0`, Apache-2.0, 100% Pure MoonBit, zero external FFI)
+- **Package**: `NingMeiWang/moonqp` (`v0.1.0`, Apache-2.0, 100% Pure MoonBit, zero external FFI)
 - **Toolchain**: `moon 0.1.20261126 (ccd306a 2026-11-26)` / `moonc v1.0.0-rc1+3c0520448 (2026-11-26)`
 - **Offline Reference Cross-Verification**: Python `numpy 2.4.6` + `scipy 1.18.0` (`scipy.optimize.minimize` with `SLSQP` / `trust-constr`) & analytical KKT solutions
 - **Cross-Target Verification**: `wasm-gc`, `wasm`, `js` — **44/44 tests passed, 0 warnings, 0 errors**

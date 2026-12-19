@@ -1,6 +1,6 @@
 import {
-  "ningmeiwang/moonqp",
-  "ningmeiwang/moonqp/benchmarks",
+  "NingMeiWang/moonqp",
+  "NingMeiWang/moonqp/benchmarks",
 }
 
 pkgtype(kind: "executable")

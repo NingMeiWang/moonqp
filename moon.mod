@@ -1,4 +1,4 @@
-name = "ningmeiwang/moonqp"
+name = "NingMeiWang/moonqp"
 
 version = "0.1.0"
 

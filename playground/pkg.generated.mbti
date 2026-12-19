@@ -1,5 +1,5 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "ningmeiwang/moonqp/playground"
+package "NingMeiWang/moonqp/playground"
 
 // Values
 pub fn get_preset_qps(String) -> String

@@ -1,5 +1,5 @@
 ///|
-/// Pure-MoonBit browser / Wasm-GC / JS Playground bridge for `ningmeiwang/moonqp`.
+/// Pure-MoonBit browser / Wasm-GC / JS Playground bridge for `NingMeiWang/moonqp`.
 /// All optimization, Ruiz equilibration, AMD-ordered QDLDL, OSQP ADMM, active-set KKT
 /// polishing, and independent `verify_qp` strong-duality certification execute directly
 /// inside the compiled MoonBit solver — zero JavaScript mocks or fake numbers.
@@ -347,7 +347,7 @@ fn serialize_qp_solution(
 }
 
 ///|
-/// Exported version string of `ningmeiwang/moonqp`.
+/// Exported version string of `NingMeiWang/moonqp`.
 #export_name("moonqp_version")
 pub fn moonqp_version() -> String {
   @moonqp.version()

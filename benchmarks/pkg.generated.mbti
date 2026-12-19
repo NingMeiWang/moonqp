@@ -1,8 +1,8 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "ningmeiwang/moonqp/benchmarks"
+package "NingMeiWang/moonqp/benchmarks"
 
 import {
-  "ningmeiwang/moonqp",
+  "NingMeiWang/moonqp",
 }
 
 // Values

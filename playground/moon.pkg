@@ -1,7 +1,7 @@
 import {
   "moonbitlang/core/json",
-  "ningmeiwang/moonqp",
-  "ningmeiwang/moonqp/benchmarks",
+  "NingMeiWang/moonqp",
+  "NingMeiWang/moonqp/benchmarks",
 }
 
 pkgtype(kind: "foreign_library")
