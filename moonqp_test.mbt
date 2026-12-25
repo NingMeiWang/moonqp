@@ -1430,3 +1430,205 @@ test "38. Polishing precision guard & exact interior dual zeroing on tiny-Hessia
   assert_true(rep.primal_residual < 1.0e-12)
   assert_true(rep.dual_residual < 1.0e-12)
 }
+
+///|
+test "39. Ruiz equilibration extreme multiscale stress (1e8 vs 1e-4) achieves polished KKT precision" {
+  // Min (1/2)(1e8 x1^2 + 1e-4 x2^2 + 1e2 x3^2) - 2e4 x1 - 2e-2 x2 - 10 x3
+  // s.t. 1e4 x1 + 1e-2 x2 + 10 x3 = 3.0, x1 >= 0, x2 >= 0, x3 >= 0
+  // Change of variables u1 = 1e4 x1, u2 = 1e-2 x2, u3 = 10 x3:
+  //   Min (1/2)(u1^2 + u2^2 + u3^2) - 2 u1 - 2 u2 - u3  s.t. u1 + u2 + u3 = 3, u >= 0
+  // KKT: u1 = 2 - y, u2 = 2 - y, u3 = 1 - y => 5 - 3 y = 3 => y = 2/3
+  // => u1 = 4/3, u2 = 4/3, u3 = 1/3
+  // => x1 = (4/3)*1e-4, x2 = (4/3)*1e2, x3 = (1/3)*1e-1
+  // Obj = 0.5*(16/9 + 16/9 + 1/9) - 8/3 - 8/3 - 1/3 = 33/18 - 17/3 = 11/6 - 34/6 = -23/6
+  let m = @moonqp.QpModel::new(Minimize, name="ruiz_1e12_stress")
+  let x1 = m.add_var("x1", lb=0.0, obj=-2.0e4)
+  let x2 = m.add_var("x2", lb=0.0, obj=-2.0e-2)
+  let x3 = m.add_var("x3", lb=0.0, obj=-10.0)
+  m.add_quad_term(x1, x1, 1.0e8)
+  m.add_quad_term(x2, x2, 1.0e-4)
+  m.add_quad_term(x3, x3, 1.0e2)
+  ignore(
+    m.add_constraint(
+      "scaled_eq",
+      [(x1, 1.0e4), (x2, 1.0e-2), (x3, 10.0)],
+      Eq,
+      3.0,
+    ),
+  )
+
+  let sol = m.solve()
+  assert_eq(sol.status, Optimal)
+  assert_near(sol.value_of(x1), 4.0 / 3.0e4, 1.0e-10)
+  assert_near(sol.value_of(x2), 400.0 / 3.0, 1.0e-4)
+  assert_near(sol.value_of(x3), 1.0 / 30.0, 1.0e-8)
+  assert_near(sol.objective, -23.0 / 6.0, 1.0e-7)
+  assert_true(@moonqp.verify_qp(m, sol, tol=1.0e-6).valid)
+}
+
+///|
+test "40. Rank-deficient redundant equality constraints solved & KKT-verified cleanly" {
+  // Min (1/2)(x1^2 + 2 x2^2 + 3 x3^2) - x1 - 4 x2 - 9 x3
+  // s.t. x1 + x2 + x3 = 3, 2 x1 + 2 x2 + 2 x3 = 6 (duplicate), x1 + x2 + x3 = 3 (duplicate)
+  // Exact KKT on single active eq x1 + x2 + x3 = 3:
+  //   x1 = 1 - y, x2 = 2 - y/2, x3 = 3 - y/3 => 6 - (11/6) y = 3 => y = 18/11
+  //   x1 = -7/11, x2 = 13/11, x3 = 27/11
+  let m = @moonqp.QpModel::new(Minimize, name="redundant_eq")
+  let x1 = m.add_free_var("x1", obj=-1.0)
+  let x2 = m.add_free_var("x2", obj=-4.0)
+  let x3 = m.add_free_var("x3", obj=-9.0)
+  m.add_quad_term(x1, x1, 1.0)
+  m.add_quad_term(x2, x2, 2.0)
+  m.add_quad_term(x3, x3, 3.0)
+  ignore(m.add_constraint("eq1", [(x1, 1.0), (x2, 1.0), (x3, 1.0)], Eq, 3.0))
+  ignore(m.add_constraint("eq2", [(x1, 2.0), (x2, 2.0), (x3, 2.0)], Eq, 6.0))
+  ignore(m.add_constraint("eq3", [(x1, 1.0), (x2, 1.0), (x3, 1.0)], Eq, 3.0))
+
+  let sol = m.solve()
+  assert_eq(sol.status, Optimal)
+  assert_near(sol.value_of(x1), -7.0 / 11.0, 1.0e-8)
+  assert_near(sol.value_of(x2), 13.0 / 11.0, 1.0e-8)
+  assert_near(sol.value_of(x3), 27.0 / 11.0, 1.0e-8)
+  assert_true(@moonqp.verify_qp(m, sol, tol=1.0e-7).valid)
+}
+
+///|
+test "41. Markowitz portfolio edge cases: short-selling, infeasible target return, and zero risk-aversion LP limit" {
+  let mu = [0.18, 0.12, 0.04]
+  let cov = [[0.09, 0.02, 0.005], [0.02, 0.04, 0.005], [0.005, 0.005, 0.01]]
+
+  // (a) Short-selling enabled allows higher utility than long-only
+  let long_only = @moonqp.solve_markowitz_portfolio(
+    mu,
+    cov,
+    risk_aversion=2.0,
+    max_weight=1.0,
+    allow_short=false,
+  )
+  let short_ok = @moonqp.solve_markowitz_portfolio(
+    mu,
+    cov,
+    risk_aversion=2.0,
+    max_weight=1.5,
+    allow_short=true,
+  )
+  assert_eq(long_only.status, Optimal)
+  assert_eq(short_ok.status, Optimal)
+  assert_true(long_only.verified)
+  assert_true(short_ok.verified)
+  assert_true(short_ok.utility >= long_only.utility - 1.0e-7)
+  assert_near(
+    short_ok.weights[0] + short_ok.weights[1] + short_ok.weights[2],
+    1.0,
+    1.0e-8,
+  )
+
+  // (b) Impossible target return > max(mu) under long-only must return Infeasible
+  let infeas = @moonqp.solve_markowitz_portfolio(
+    mu,
+    cov,
+    risk_aversion=2.0,
+    min_return=0.25,
+    allow_short=false,
+  )
+  assert_eq(infeas.status, Infeasible)
+
+  // (c) Zero risk-aversion (LP limit) with max_weight=0.6 allocates [0.6, 0.4, 0.0]
+  let lp_lim = @moonqp.solve_markowitz_portfolio(
+    mu,
+    cov,
+    risk_aversion=0.0,
+    max_weight=0.6,
+  )
+  assert_eq(lp_lim.status, Optimal)
+  assert_true(lp_lim.verified)
+  assert_near(lp_lim.weights[0], 0.6, 1.0e-7)
+  assert_near(lp_lim.weights[1], 0.4, 1.0e-7)
+  assert_near(lp_lim.weights[2], 0.0, 1.0e-7)
+}
+
+///|
+test "42. LTI-MPC edge cases: non-zero reference tracking & infeasible state-tube detection" {
+  // (a) Non-zero reference setpoint x_ref = [1.5, 0.0] from x_init = [0.0, 0.0]
+  let track_spec : @moonqp.MpcSpec = {
+    a_mat: [[1.0, 0.25], [0.0, 1.0]],
+    b_mat: [[0.03125], [0.25]],
+    q_diag: [12.0, 2.0],
+    r_diag: [0.1],
+    qf_diag: [30.0, 8.0],
+    horizon: 10,
+    x_init: [0.0, 0.0],
+    x_ref: [1.5, 0.0],
+    x_min: [-2.0, -0.8],
+    x_max: [2.5, 0.8],
+    u_min: [-1.0],
+    u_max: [1.0],
+    u_prev: [0.0],
+    du_max: [0.6],
+  }
+  let sim = @moonqp.simulate_mpc_closed_loop_stats(
+    track_spec,
+    24,
+    warm_start=true,
+  )
+  assert_true(sim.all_verified)
+  let final_x = sim.history[23].0
+  assert_near(final_x[0], 1.5, 0.05)
+  assert_near(final_x[1], 0.0, 0.05)
+
+  // (b) Infeasible state tube: x_init = [2.0, 1.0], u in [-0.1, 0.1] cannot enter x_1 in [-0.1, 0.1]
+  let infeas_spec : @moonqp.MpcSpec = {
+    ..track_spec,
+    horizon: 5,
+    x_init: [2.0, 1.0],
+    x_min: [-0.1, -0.1],
+    x_max: [0.1, 0.1],
+    u_min: [-0.1],
+    u_max: [0.1],
+    du_max: [],
+  }
+  let res_infeas = @moonqp.solve_lti_mpc(infeas_spec)
+  assert_eq(res_infeas.status, Infeasible)
+}
+
+///|
+test "43. Box-only QP with mixed bounds & concave Maximize warm-start exact repeat" {
+  // (a) Box-only QP (0 linear constraints): mixed fixed, free, one-sided, and two-sided bounds
+  // Min (1/2)(2 x0^2 + 2 x1^2 + 2 x2^2 + 2 x3^2) - 6 x0 + 4 x1 - 10 x2 + 2 x3
+  // Unconstrained minimizer: (3, -2, 5, -1)
+  // Bounds: x0 in [0, 2] -> 2; x1 free -> -2; x2 in [-inf, 4] -> 4; x3 fixed at 1.5 -> 1.5
+  let mb = @moonqp.QpModel::new(Minimize, name="box_only_mixed")
+  let x0 = mb.add_var("x0", lb=0.0, ub=2.0, obj=-6.0)
+  let x1 = mb.add_free_var("x1", obj=4.0)
+  let x2 = mb.add_var("x2", lb=@moonqp.neg_inf, ub=4.0, obj=-10.0)
+  let x3 = mb.add_var("x3", lb=1.5, ub=1.5, obj=2.0)
+  mb.add_quad_term(x0, x0, 2.0)
+  mb.add_quad_term(x1, x1, 2.0)
+  mb.add_quad_term(x2, x2, 2.0)
+  mb.add_quad_term(x3, x3, 2.0)
+
+  let sb = mb.solve()
+  assert_eq(sb.status, Optimal)
+  assert_near(sb.value_of(x0), 2.0, 1.0e-10)
+  assert_near(sb.value_of(x1), -2.0, 1.0e-10)
+  assert_near(sb.value_of(x2), 4.0, 1.0e-10)
+  assert_near(sb.value_of(x3), 1.5, 1.0e-10)
+  assert_true(@moonqp.verify_qp(mb, sb, tol=1.0e-9).valid)
+
+  // (b) Concave Maximize QP warm-start exact repeat converges in 1 step
+  let mm = @moonqp.QpModel::new(Maximize, name="max_warm_repeat")
+  let y1 = mm.add_var("y1", lb=0.0, ub=5.0, obj=6.0)
+  let y2 = mm.add_var("y2", lb=0.0, ub=5.0, obj=8.0)
+  mm.add_quad_term(y1, y1, -2.0)
+  mm.add_quad_term(y2, y2, -4.0)
+  ignore(mm.add_constraint("cap", [(y1, 1.0), (y2, 1.0)], Le, 4.0))
+
+  let sm0 = mm.solve()
+  assert_eq(sm0.status, Optimal)
+  let ws = @moonqp.WarmStart::from_solution(sm0)
+  let sm1 = mm.solve_warm(ws)
+  assert_eq(sm1.status, Optimal)
+  assert_eq(sm1.iterations, 1)
+  assert_near(sm1.objective, sm0.objective, 1.0e-10)
+  assert_true(@moonqp.verify_qp(mm, sm1, tol=1.0e-9).valid)
+}

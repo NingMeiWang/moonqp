@@ -68,18 +68,18 @@ In `mooncakes.io`, [`Freon793/moonopt`](https://mooncakes.io) provides Linear Pr
 **Prerequisites**: MoonBit toolchain `>= 1.0.0-rc1` (verified on `moon 0.1.20261126` / `moonc v1.0.0-rc1`).
 
 ```bash
-# Clone from GitHub
+# Install from mooncakes.io
+moon add NingMeiWang/moonqp
+
+# Or clone from GitHub
 git clone https://github.com/NingMeiWang/moonqp.git
 cd moonqp
-
-# (Once published to mooncakes.io in Wave 4)
-# moon add NingMeiWang/moonqp
 ```
 
 ### Run Demos, Benchmarks & Cross-Target Verification
 
 ```bash
-# 1. Run all 49 blackbox unit, Maros-Meszaros .qps, roundtrip, AMD, warm-start, and Playground bridge tests (0 warnings)
+# 1. Run all 54 blackbox unit, Maros-Meszaros .qps, roundtrip, AMD, warm-start, edge-case, and Playground bridge tests (0 warnings)
 moon test --target wasm-gc
 moon test --target wasm
 moon test --target js
@@ -170,7 +170,7 @@ let factor_nat = @moonqp.QdldlFactor::new(p_upper, a_t, 1.0e-6, rho_inv, use_amd
 
 ## 5. Wave-2 Benchmark & Ablation Summary / 基准测试与消融实测
 
-Full 27-case regression tables, SciPy cross-verification, and root-cause analyses are documented in [`docs/BENCHMARK_REPORT.md`](./docs/BENCHMARK_REPORT.md). Reproduce all numbers via `moon run cmd/bench` and `moon test` (**49/49 tests passed, 0 warnings across `wasm-gc`, `wasm`, `js`**):
+Full 27-case regression tables, SciPy cross-verification, and root-cause analyses are documented in [`docs/BENCHMARK_REPORT.md`](./docs/BENCHMARK_REPORT.md). Reproduce all numbers via `moon run cmd/bench` and `moon test` (**54/54 tests passed, 0 warnings across `wasm-gc`, `wasm`, `js`**):
 
 ### 5.1 Maros-Mészáros `.qps` Batch Regression Highlights (18/18 PASS · 18/18 Polished · 18/18 Lossless Roundtrip)
 
@@ -231,7 +231,14 @@ Full 27-case regression tables, SciPy cross-verification, and root-cause analyse
   - Shipped pure-MoonBit browser `foreign_library` bridge ([`playground/`](./playground)) exporting `solve_markowitz_json`, `solve_mpc_json`, `solve_qps_json`, `solve_standard_qp_json`, and `get_preset_qps` to both **Wasm-GC (`~216 KB`, `use-js-builtin-string`)** and **JS ESM** (`49/49` tests, 0 warnings across `wasm-gc`/`wasm`/`js`).
   - Built zero-CDN interactive Playground ([`web/`](./web) + [`scripts/build_playground.mjs`](./scripts/build_playground.mjs)) featuring Markowitz efficient frontier SVG plotting, Robotics LTI-MPC closed-loop simulation & AMD fill-in telemetry, Maros-Mészáros `HS21`–`CVXQP1_S` / Farkas certificate explorer, and live `.qps` / Matrix QP studio.
   - Automated GitHub Pages CI/CD ([`.github/workflows/pages.yml`](./.github/workflows/pages.yml)) deploying live to [`https://ningmeiwang.github.io/moonqp/`](https://ningmeiwang.github.io/moonqp/).
-- [ ] **Wave 4**: `mooncakes.io` release, portfolio turnover/tracking-error models, and `moonmcl` mobile robot trajectory-tracking integration.
+- [x] **Wave 4 (`2026-12-25`, `v0.1.1`)**:
+  - Published `NingMeiWang/moonqp` (`0.1.0` -> `0.1.1`) to `mooncakes.io` (`moon add NingMeiWang/moonqp`).
+  - Added 5-case Wave-4 regression & edge-case suite (`moonqp_test.mbt` tests 39–43, **54/54 tests passing across `wasm-gc`/`wasm`/`js`**): Ruiz equilibration `1e12` multiscale stress, rank-deficient redundant equality constraints, Markowitz short-selling / infeasible-return / LP-limit edge cases, LTI-MPC non-zero setpoint tracking & infeasible tube detection, and box-only mixed bounds + concave `Maximize` warm-start exact repeat.
+
+### Release Notes
+
+- **`v0.1.1` (2026-12-25)**: Expanded regression coverage to **54/54** cross-target blackbox tests (`wasm-gc`, `wasm`, `js`) covering extreme multiscale Ruiz equilibration, rank-deficient equalities, Markowitz/MPC edge cases, and `Maximize` warm-start parity; updated `mooncakes.io` package metadata and installation docs.
+- **`v0.1.0` (2026-12-20)**: Initial `mooncakes.io` release of `NingMeiWang/moonqp` with OSQP ADMM, AMD-ordered QDLDL, Ruiz equilibration, active-set KKT polishing, Farkas/recession certificates, Maros-Mészáros `.qps` suite, 4 domain wrappers, and live Wasm-GC/JS Playground.
 
 ---
 

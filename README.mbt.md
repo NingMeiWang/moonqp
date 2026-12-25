@@ -68,18 +68,18 @@ In `mooncakes.io`, [`Freon793/moonopt`](https://mooncakes.io) provides Linear Pr
 **Prerequisites**: MoonBit toolchain `>= 1.0.0-rc1` (verified on `moon 0.1.20261126` / `moonc v1.0.0-rc1`).
 
 ```bash
-# Clone from GitHub
+# Install from mooncakes.io
+moon add NingMeiWang/moonqp
+
+# Or clone from GitHub
 git clone https://github.com/NingMeiWang/moonqp.git
 cd moonqp
-
-# (Once published to mooncakes.io in Wave 4)
-# moon add NingMeiWang/moonqp
 ```
 
 ### Run Demos, Benchmarks & Cross-Target Verification
 
 ```bash
-# 1. Run all 49 blackbox unit, Maros-Meszaros .qps, roundtrip, AMD, warm-start, and Playground bridge tests (0 warnings)
+# 1. Run all 54 blackbox unit, Maros-Meszaros .qps, roundtrip, AMD, warm-start, edge-case, and Playground bridge tests (0 warnings)
 moon test --target wasm-gc
 moon test --target wasm
 moon test --target js
@@ -197,7 +197,7 @@ let factor_nat = @moonqp.QdldlFactor::new(
 
 ## 5. Wave-2 Benchmark & Ablation Summary / 基准测试与消融实测
 
-Full 27-case regression tables, SciPy cross-verification, and root-cause analyses are documented in [`docs/BENCHMARK_REPORT.md`](./docs/BENCHMARK_REPORT.md). Reproduce all numbers via `moon run cmd/bench` and `moon test` (**49/49 tests passed, 0 warnings across `wasm-gc`, `wasm`, `js`**):
+Full 27-case regression tables, SciPy cross-verification, and root-cause analyses are documented in [`docs/BENCHMARK_REPORT.md`](./docs/BENCHMARK_REPORT.md). Reproduce all numbers via `moon run cmd/bench` and `moon test` (**54/54 tests passed, 0 warnings across `wasm-gc`, `wasm`, `js`**):
 
 ### 5.1 Maros-Mészáros `.qps` Batch Regression Highlights (18/18 PASS · 18/18 Polished · 18/18 Lossless Roundtrip)
 
@@ -243,7 +243,14 @@ Full 27-case regression tables, SciPy cross-verification, and root-cause analyse
 
 ---
 
-## 6. License & Algorithmic Attribution / 开源协议与参考文献
+## 6. Release Notes / 版本记录
+
+- **`v0.1.1` (2026-12-25)**: Added Wave-4 regression & edge-case tests (**54/54** passing across `wasm-gc`, `wasm`, `js`) covering extreme multiscale Ruiz equilibration (`1e8` vs `1e-4`), rank-deficient redundant equalities, Markowitz short-selling / infeasible-return / zero-risk LP limit, LTI-MPC non-zero reference tracking & infeasible tube detection, and box-only mixed bounds + concave `Maximize` warm-start exact repeat.
+- **`v0.1.0` (2026-12-20)**: Initial `mooncakes.io` release of `NingMeiWang/moonqp`.
+
+---
+
+## 7. License & Algorithmic Attribution / 开源协议与参考文献
 
 `moonqp` is a 100% clean-room pure-MoonBit implementation licensed under the [Apache License, Version 2.0](./LICENSE).
 
