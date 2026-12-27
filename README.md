@@ -80,7 +80,7 @@ cd moonqp
 ### Run Demos, Benchmarks & Cross-Target Verification
 
 ```bash
-# 1. Run all 56 blackbox unit, Maros-Meszaros .qps, roundtrip, AMD, warm-start, edge-case, Playground bridge, and README doc-tests (0 warnings)
+# 1. Run all 61 blackbox unit, Maros-Meszaros .qps, roundtrip, AMD, warm-start, edge-case, adversarial safety, Playground bridge, and README doc-tests (0 warnings)
 moon test --target wasm-gc
 moon test --target wasm
 moon test --target js
@@ -171,7 +171,7 @@ let factor_nat = @moonqp.QdldlFactor::new(p_upper, a_t, 1.0e-6, rho_inv, use_amd
 
 ## 5. Wave-2 Benchmark & Ablation Summary / 基准测试与消融实测
 
-Full 27-case regression tables, SciPy cross-verification, and root-cause analyses are documented in [`docs/BENCHMARK_REPORT.md`](./docs/BENCHMARK_REPORT.md). Reproduce all numbers via `moon run cmd/bench` and `moon test` (**56/56 tests passed, 0 warnings across `wasm-gc`, `wasm`, `js`**):
+Full 27-case regression tables, SciPy cross-verification, and root-cause analyses are documented in [`docs/BENCHMARK_REPORT.md`](./docs/BENCHMARK_REPORT.md). Reproduce all numbers via `moon run cmd/bench` and `moon test` (**61/61 tests passed, 0 warnings across `wasm-gc`, `wasm`, `js`**):
 
 ### 5.1 Maros-Mészáros `.qps` Batch Regression Highlights (18/18 PASS · 18/18 Polished · 18/18 Lossless Roundtrip)
 
@@ -238,6 +238,7 @@ Full 27-case regression tables, SciPy cross-verification, and root-cause analyse
 
 ### Release Notes
 
+- **`v0.1.2` (2026-12-27)**: Hardened numerical & parser safety (**61/61** cross-target tests across `wasm-gc`, `wasm`, `js`, `native`): equilibrated Sylvester PSD inertia check for multiscale blocks, `QMATRIX` `0.5 * (H + H^T)` symmetrization, curvature-scaled unboundedness detection, strict `NaN`/`Inf` rejection across norms/polishing/certificates, Ruiz finite-bound retention, QPS exponent-overflow guard, `null` Playground objective on non-optimal statuses, `examples/quickstart` + `hs21.qps`, and unified `v0.1.2` versioning on `moonc v1.0.0-rc3+`.
 - **`v0.1.1` (2026-12-25)**: Expanded regression coverage to **56/56** cross-target blackbox & `README.mbt.md` doc-tests (`wasm-gc`, `wasm`, `js`), updated `.mbti` headers for `moonc v1.0.0-rc3+`, added `examples/quickstart`, and published to `mooncakes.io`.
 - **`v0.1.0` (2026-12-20)**: Initial `mooncakes.io` release of `NingMeiWang/moonqp` with OSQP ADMM, AMD-ordered QDLDL, Ruiz equilibration, active-set KKT polishing, Farkas/recession certificates, Maros-Mészáros `.qps` suite, 4 domain wrappers, and live Wasm-GC/JS Playground.
 

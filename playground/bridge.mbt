@@ -317,6 +317,8 @@ fn serialize_qp_solution(
     _ => Json::null()
   }
 
+  let has_obj = sol.status == @moonqp.Optimal ||
+    sol.status == @moonqp.MaxIterations
   let fields : Array[(String, Json)] = [
     ("ok", Json::boolean(true)),
     ("name", Json::string(model.name)),
@@ -324,9 +326,23 @@ fn serialize_qp_solution(
     ("num_vars", Json::number(model.num_vars().to_double())),
     ("num_constraints", Json::number(model.num_constraints().to_double())),
     ("status", Json::string("\{sol.status}")),
-    ("objective", json_num(sol.objective)),
-    ("dual_objective", json_num(sol.dual_objective)),
-    ("duality_gap", json_num(cert.duality_gap)),
+    ("objective", if has_obj { json_num(sol.objective) } else { Json::null() }),
+    (
+      "dual_objective",
+      if has_obj {
+        json_num(sol.dual_objective)
+      } else {
+        Json::null()
+      },
+    ),
+    (
+      "duality_gap",
+      if has_obj {
+        json_num(cert.duality_gap)
+      } else {
+        Json::null()
+      },
+    ),
     ("iterations", Json::number(sol.iterations.to_double())),
     ("polished", Json::boolean(sol.polished)),
     ("final_rho", json_num(sol.final_rho)),

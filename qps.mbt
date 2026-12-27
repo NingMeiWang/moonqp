@@ -83,10 +83,13 @@ fn parse_qps_double(tok : String) -> Double? {
     let mut has_exp = false
     while i < len && chars[i] >= '0' && chars[i] <= '9' {
       exp_val = exp_val * 10 + (chars[i].to_int() - '0'.to_int())
+      if exp_val > 308 {
+        return None
+      }
       has_exp = true
       i += 1
     }
-    if !has_exp || exp_val > 308 {
+    if !has_exp {
       return None
     }
     let mut scale = 1.0
@@ -106,8 +109,11 @@ fn parse_qps_double(tok : String) -> Double? {
     } else {
       val /= scale
     }
+    if val.is_nan() || val.is_inf() {
+      return None
+    }
   }
-  if i != len {
+  if i != len || val.is_nan() || val.is_inf() {
     return None
   }
   Some(sign * val)
@@ -449,11 +455,11 @@ pub fn parse_qps(text : String) -> Result[QpModel, String] {
   for entry in quad_entries {
     let (i, j, val, is_full_sym) = entry
     if is_full_sym {
-      // QMATRIX provides both (i, j) and (j, i) explicitly
+      // QMATRIX provides full matrix entries: symmetrize via 0.5 * (H + H^T)
       if i == j {
         model.add_quad_term(i, i, val)
       } else {
-        model.quad_triplets.push({ row: i, col: j, val, })
+        model.add_quad_term(i, j, 0.5 * val)
       }
     } else {
       // QUADOBJ provides one triangle (typically lower i >= j) and mirrors off-diagonal

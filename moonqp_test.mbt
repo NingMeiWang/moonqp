@@ -1632,3 +1632,175 @@ test "43. Box-only QP with mixed bounds & concave Maximize warm-start exact repe
   assert_near(sm1.objective, sm0.objective, 1.0e-10)
   assert_true(@moonqp.verify_qp(mm, sm1, tol=1.0e-9).valid)
 }
+
+///|
+test "44. P0-1 Multiscale non-convex saddle & negative diagonal detection under 1e12 block" {
+  // (a) diag(1e10, -5.0) must be rejected as NonConvex (never masked by global max_abs shift)
+  let m1 = @moonqp.QpModel::new(Minimize, name="multiscale_neg_diag")
+  let a1 = m1.add_var("x1", lb=-1.0, ub=1.0, obj=0.0)
+  let a2 = m1.add_var("x2", lb=-1.0, ub=1.0, obj=0.0)
+  m1.add_quad_term(a1, a1, 1.0e10)
+  m1.add_quad_term(a2, a2, -5.0)
+  assert_eq(m1.solve().status, NonConvex)
+
+  // (b) Off-diagonal 2x2 saddle paired with 1e10 diagonal block must be rejected as NonConvex
+  let m2 = @moonqp.QpModel::new(Minimize, name="multiscale_saddle")
+  let b1 = m2.add_var("x1", lb=-1.0, ub=1.0, obj=0.0)
+  let b2 = m2.add_var("x2", lb=-1.0, ub=1.0, obj=0.0)
+  let b3 = m2.add_var("x3", lb=-1.0, ub=1.0, obj=0.0)
+  m2.add_quad_term(b1, b1, 1.0e10)
+  m2.add_quad_term(b2, b2, 1.0)
+  m2.add_quad_term(b2, b3, 3.0)
+  m2.add_quad_term(b3, b3, 1.0)
+  assert_eq(m2.solve().status, NonConvex)
+
+  // (c) diag(1e12, -100.0) must return NonConvex rather than diverging to NaN
+  let m3 = @moonqp.QpModel::new(Minimize, name="multiscale_1e12_neg")
+  let c1 = m3.add_var("x1", lb=-1.0, ub=1.0, obj=0.0)
+  let c2 = m3.add_var("x2", lb=-1.0, ub=1.0, obj=1.0)
+  m3.add_quad_term(c1, c1, 1.0e12)
+  m3.add_quad_term(c2, c2, -100.0)
+  assert_eq(m3.solve().status, NonConvex)
+}
+
+///|
+test "45. P0-2 QMATRIX lower-triangle & asymmetric Hessian symmetrization parity" {
+  // (a) Lower-triangle-only indefinite QMATRIX [[1, 0], [4, 1]] -> 0.5*(H+H^T) = [[1, 2], [2, 1]] -> NonConvex
+  let qps_indef =
+    #|NAME          QMAT_LOWER_INDEF
+    #|ROWS
+    #| N  OBJ
+    #|COLUMNS
+    #|    X1        OBJ       0.0
+    #|    X2        OBJ       0.0
+    #|BOUNDS
+    #| LO BND1      X1        -1.0
+    #| UP BND1      X1        1.0
+    #| LO BND1      X2        -1.0
+    #| UP BND1      X2        1.0
+    #|QMATRIX
+    #|    X1        X1        1.0
+    #|    X2        X1        4.0
+    #|    X2        X2        1.0
+    #|ENDATA
+  let m_indef = match @moonqp.parse_qps(qps_indef) {
+    Ok(m) => m
+    Err(e) => fail("parse failed: \{e}")
+  }
+  assert_eq(m_indef.solve().status, NonConvex)
+
+  // (b) Asymmetric QMATRIX [[2, 0.2], [1.8, 2]] -> symmetric part [[2, 1], [1, 2]], q = [-1, -1] on [0, 2]^2
+  // Exact opt: x* = (1/3, 1/3), obj = -1/3
+  let qps_asym =
+    #|NAME          QMAT_ASYM
+    #|ROWS
+    #| N  OBJ
+    #|COLUMNS
+    #|    X1        OBJ       -1.0
+    #|    X2        OBJ       -1.0
+    #|BOUNDS
+    #| LO BND1      X1        0.0
+    #| UP BND1      X1        2.0
+    #| LO BND1      X2        0.0
+    #| UP BND1      X2        2.0
+    #|QMATRIX
+    #|    X1        X1        2.0
+    #|    X1        X2        0.2
+    #|    X2        X1        1.8
+    #|    X2        X2        2.0
+    #|ENDATA
+  let m_asym = match @moonqp.parse_qps(qps_asym) {
+    Ok(m) => m
+    Err(e) => fail("parse failed: \{e}")
+  }
+  let s_asym = m_asym.solve()
+  assert_eq(s_asym.status, Optimal)
+  assert_near(s_asym.value_of(0), 1.0 / 3.0, 1.0e-8)
+  assert_near(s_asym.value_of(1), 1.0 / 3.0, 1.0e-8)
+  assert_near(s_asym.objective, -1.0 / 3.0, 1.0e-8)
+  assert_true(@moonqp.verify_qp(m_asym, s_asym, tol=1.0e-7).valid)
+}
+
+///|
+test "46. P0-3 Low-curvature strictly convex bounded QPs do not false-trigger Unbounded" {
+  // (a) Unconstrained strictly PD P = diag(1.0, 2e-9), q = [0, -100] -> unique min x* = (0, 5e10)
+  let m1 = @moonqp.QpModel::new(Minimize, name="low_curv_unconstrained")
+  let x1 = m1.add_free_var("x1", obj=0.0)
+  let x2 = m1.add_free_var("x2", obj=-100.0)
+  m1.add_quad_term(x1, x1, 1.0)
+  m1.add_quad_term(x2, x2, 2.0e-9)
+  let s1 = m1.solve()
+  assert_eq(s1.status, Optimal)
+  assert_near(s1.value_of(x1), 0.0, 1.0e-6)
+  assert_true((s1.value_of(x2) - 5.0e10).abs() <= 1.0e4)
+  assert_true(@moonqp.verify_qp(m1, s1, tol=1.0e-5).valid)
+
+  // (b) Constrained strictly PD min 0.5 * 5e-7 * x^2 - x, s.t. x >= 0 -> unique min x* = 2e6
+  let m2 = @moonqp.QpModel::new(Minimize, name="low_curv_constrained")
+  let y = m2.add_var("y", lb=0.0, ub=@moonqp.pos_inf, obj=-1.0)
+  m2.add_quad_term(y, y, 5.0e-7)
+  let s2 = m2.solve()
+  assert_eq(s2.status, Optimal)
+  assert_true((s2.value_of(y) - 2.0e6).abs() <= 1.0)
+  assert_true(@moonqp.verify_qp(m2, s2, tol=1.0e-5).valid)
+}
+
+///|
+test "47. P0-4 & P1-7 NaN propagation rejection & oversized sentinel bounds safety" {
+  let nan_v = 0.0 / 0.0
+  assert_true(@moonqp.vec_inf_norm([nan_v]).is_nan())
+  assert_false(@moonqp.vec_all_finite([1.0, nan_v]))
+
+  // Feasible LP with NaN injected into ray must NOT certify as valid Farkas infeasibility
+  let mf_ok = @moonqp.QpModel::new(Minimize, name="truly_feasible")
+  let xk = mf_ok.add_var("x", lb=0.0, ub=10.0, obj=1.0)
+  ignore(mf_ok.add_constraint("c1", [(xk, 1.0)], Le, 5.0))
+  assert_false(@moonqp.verify_primal_infeasible_cert(mf_ok, [nan_v, 1.0]).valid)
+
+  // Oversized lower bound 1e300 (>= pos_inf threshold) is safely rejected as Infeasible, not NaN/Optimal
+  let m_huge = @moonqp.QpModel::new(Minimize, name="huge_lb")
+  let xh = m_huge.add_var("x", lb=1.0e300, ub=@moonqp.pos_inf, obj=0.0)
+  m_huge.add_quad_term(xh, xh, 2.0)
+  let sh = m_huge.solve()
+  assert_eq(sh.status, Infeasible)
+  assert_false(sh.polished)
+}
+
+///|
+test "48. P1-5 & P1-6 Ruiz scaled large finite bound retention & QPS exponent overflow guard" {
+  // (a) min -x, s.t. 1e-12 * x <= 1e9, x >= 0 (Ruiz scales row to 1e21 > 1e20 sentinel threshold)
+  let mr = @moonqp.QpModel::new(Minimize, name="ruiz_large_finite_ub")
+  let xr = mr.add_var("x", lb=0.0, ub=@moonqp.pos_inf, obj=-1.0)
+  mr.add_quad_term(xr, xr, 1.0e-22)
+  ignore(mr.add_constraint("c", [(xr, 1.0e-12)], Le, 1.0e9))
+  let sr = mr.solve()
+  assert_true(sr.status != Unbounded)
+
+  // (b) QPS parser rejects giant Int32-wrapping exponents and +Inf overflow numbers
+  let bad_exp =
+    #|NAME          BAD_EXP
+    #|ROWS
+    #| N  OBJ
+    #|COLUMNS
+    #|    X1        OBJ       1.0e3000000000
+    #|ENDATA
+  assert_true(
+    match @moonqp.parse_qps(bad_exp) {
+      Err(_) => true
+      Ok(_) => false
+    },
+  )
+  let bad_inf =
+    #|NAME          BAD_INF
+    #|ROWS
+    #| N  OBJ
+    #|COLUMNS
+    #|    X1        OBJ       100.0e308
+    #|ENDATA
+  assert_true(
+    match @moonqp.parse_qps(bad_inf) {
+      Err(_) => true
+      Ok(_) => false
+    },
+  )
+}

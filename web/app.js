@@ -573,8 +573,13 @@ function runMpc() {
     `KKT dim <strong>${res.kkt_dim}×${res.kkt_dim}</strong> · Natural nnz(L) = <strong>${res.natural_l_nnz}</strong> → AMD nnz(L) = <strong>${res.amd_l_nnz}</strong> (<strong>-${fillDrop}% fill-in</strong>)<br/>` +
     `All 24 closed-loop QPs verified via <code>verify_qp</code>: <strong>${res.all_steps_verified ? '24/24 PASS' : 'CHECK'}</strong>`;
 
-  const lastPt = res.trajectory[res.trajectory.length - 1];
-  $('mpc-caption').textContent = `24 closed-loop frames (Δt = 0.2s): initial x₀ = ${x0Pos.toFixed(2)} m → final p(4.8s) = ${lastPt.pos.toFixed(4)} m, v(4.8s) = ${lastPt.vel.toFixed(4)} m/s.`;
+  const lastPt =
+    res.trajectory && res.trajectory.length
+      ? res.trajectory[res.trajectory.length - 1]
+      : null;
+  $('mpc-caption').textContent = lastPt
+    ? `24 closed-loop frames (Δt = 0.2s): initial x₀ = ${x0Pos.toFixed(2)} m → final p(4.8s) = ${lastPt.pos.toFixed(4)} m, v(4.8s) = ${lastPt.vel.toFixed(4)} m/s.`
+    : `Closed-loop MPC status: ${res.status} (infeasible initial state x₀ = ${x0Pos.toFixed(2)} m under safety bounds).`;
 
   renderMpcCharts(res);
 

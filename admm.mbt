@@ -103,14 +103,34 @@ fn solve_unconstrained_qp(can : CanonicalQp, config : QpConfig) -> QpSolution {
   let x = Array::make(n, 0.0)
   let rhs = Array::make(n, 0.0)
   let px = Array::make(n, 0.0)
-  for _ in 0..<4 {
+  let q_norm = vec_inf_norm(can.q)
+  let dual_tol = config.eps_abs + config.eps_rel * (1.0 + q_norm)
+  let refine_tol = 1.0e-13 * (1.0 + q_norm)
+
+  for step in 0..<24 {
     can.p_sym.matvec_into(x, px)
+    let mut r_cur = 0.0
     for j in 0..<n {
-      rhs[j] = -can.q[j] - px[j]
+      let res = -can.q[j] - px[j]
+      rhs[j] = res
+      let ar = res.abs()
+      if ar > r_cur {
+        r_cur = ar
+      }
+    }
+    if step >= 4 && r_cur <= refine_tol {
+      break
     }
     factor.solve_in_place(rhs)
+    let step_norm = vec_inf_norm(rhs)
+    if step_norm.is_nan() || step_norm.is_inf() {
+      break
+    }
     for j in 0..<n {
       x[j] = x[j] + rhs[j]
+    }
+    if step_norm <= 1.0e-14 * (1.0 + vec_inf_norm(x)) {
+      break
     }
   }
 
@@ -122,8 +142,7 @@ fn solve_unconstrained_qp(can : CanonicalQp, config : QpConfig) -> QpSolution {
       r_dual = rd
     }
   }
-  let q_norm = vec_inf_norm(can.q)
-  if r_dual <= config.eps_abs + config.eps_rel * (1.0 + q_norm) {
+  if vec_all_finite(x) && !r_dual.is_nan() && r_dual <= dual_tol {
     let y_full = Array::make(can.m_con + n, 0.0)
     let (p_obj, d_obj, gap) = eval_objectives(can, x, y_full)
     return {
@@ -144,7 +163,7 @@ fn solve_unconstrained_qp(can : CanonicalQp, config : QpConfig) -> QpSolution {
     }
   }
 
-  // Extract kernel descent direction: solve (P + 1e-8 I) d = -q
+  // Extract kernel descent direction: solve (P + 1e-8 I) d = -q and verify P d ~= 0
   let ker_factor = QdldlFactor::new(
     p_upper,
     empty_at,
@@ -159,18 +178,55 @@ fn solve_unconstrained_qp(can : CanonicalQp, config : QpConfig) -> QpSolution {
   }
   ker_factor.solve_in_place(dir)
   let d_norm = vec_inf_norm(dir)
-  if d_norm > 1.0e-12 {
+  if !d_norm.is_nan() && !d_norm.is_inf() && d_norm > 1.0e-12 {
     for j in 0..<n {
       dir[j] = dir[j] / d_norm
     }
+    let p_dir = can.p_sym.matvec(dir)
+    let p_max = vec_inf_norm(can.p_sym.values)
+    let p_ker_tol = 1.0e-8 * (1.0 + p_max)
+    let eff_ker_tol = if config.eps_infeas < p_ker_tol {
+      config.eps_infeas
+    } else {
+      p_ker_tol
+    }
+    let q_dot = vec_dot(can.q, dir)
+    let curv = vec_dot(dir, p_dir).abs()
+    if vec_inf_norm(p_dir) <= eff_ker_tol &&
+      curv <= 1.0e-10 * (1.0 + q_dot.abs()) &&
+      q_dot < -config.eps_infeas {
+      return make_empty_solution(
+        can,
+        Unbounded,
+        unbounded_ray=dir,
+        anchor=Array::make(n, 0.0),
+        iters=1,
+      )
+    }
   }
-  make_empty_solution(
-    can,
-    Unbounded,
-    unbounded_ray=dir,
-    anchor=Array::make(n, 0.0),
-    iters=1,
-  )
+  let y_full = Array::make(can.m_con + n, 0.0)
+  let safe_x = if vec_all_finite(x) { x } else { Array::make(n, 0.0) }
+  let (p_obj, d_obj, gap) = eval_objectives(can, safe_x, y_full)
+  {
+    status: MaxIterations,
+    objective: p_obj,
+    dual_objective: d_obj,
+    duality_gap: gap,
+    values: safe_x,
+    con_duals: Array::make(can.m_con, 0.0),
+    var_duals: Array::make(n, 0.0),
+    infeasibility_ray: [],
+    unbounded_ray: [],
+    primal_residual: 0.0,
+    dual_residual: if r_dual.is_nan() {
+      pos_inf
+    } else {
+      r_dual
+    },
+    iterations: 1,
+    polished: false,
+    final_rho: config.rho,
+  }
 }
 
 ///|
@@ -187,13 +243,17 @@ fn admm_solve_canonical(
   let n = can.n
   let m_tot = can.m_con + n
 
-  // 1. Pre-check inverted row bounds (l_i > u_i) or contradictory zero-row constraints
+  // 1. Pre-check inverted/invalid row bounds (l_i > u_i, NaN, or oversized sentinel bounds)
   for i in 0..<m_tot {
     let li = can.l_full[i]
     let ui = can.u_full[i]
-    if !is_neg_inf(li) && !is_pos_inf(ui) && li > ui + 1.0e-12 {
+    if li.is_nan() ||
+      ui.is_nan() ||
+      is_pos_inf(li) ||
+      is_neg_inf(ui) ||
+      (!is_neg_inf(li) && !is_pos_inf(ui) && li > ui + 1.0e-12) {
       let ray = Array::make(m_tot, 0.0)
-      ray[i] = 1.0
+      ray[i] = if is_pos_inf(li) { -1.0 } else { 1.0 }
       return make_empty_solution(can, Infeasible, infeas_ray=ray, iters=0)
     }
   }
@@ -267,15 +327,28 @@ fn admm_solve_canonical(
   let a_work = CscMatrix::from_triplets(m_act, n, work_trips)
   let l_work = Array::make(m_act, neg_inf)
   let u_work = Array::make(m_act, pos_inf)
+  let has_lower = Array::make(m_act, false)
+  let has_upper = Array::make(m_act, false)
   let is_eq = Array::make(m_act, false)
   for k in 0..<m_act {
     let r = active_map[k]
     l_work[k] = can.l_full[r]
     u_work[k] = can.u_full[r]
-    if !is_neg_inf(l_work[k]) &&
-      !is_pos_inf(u_work[k]) &&
-      (u_work[k] - l_work[k]).abs() <= 1.0e-12 {
+    has_lower[k] = !is_neg_inf(l_work[k])
+    has_upper[k] = !is_pos_inf(u_work[k])
+    if has_lower[k] && has_upper[k] && (u_work[k] - l_work[k]).abs() <= 1.0e-12 {
       is_eq[k] = true
+    }
+  }
+  let p_max_abs = vec_inf_norm(can.p_sym.values)
+  let a_row_norm = Array::make(m_act, 0.0)
+  for j in 0..<n {
+    for p in a_work.col_ptr[j]..<a_work.col_ptr[j + 1] {
+      let r = a_work.row_idx[p]
+      let av = a_work.values[p].abs()
+      if av > a_row_norm[r] {
+        a_row_norm[r] = av
+      }
     }
   }
 
@@ -344,7 +417,8 @@ fn admm_solve_canonical(
   let bar_y = Array::make(m_act, 0.0)
   let bar_x = Array::make(n, 0.0)
 
-  let has_valid_primal = warm_start.primal.length() == n &&
+  let has_valid_primal = n > 0 &&
+    warm_start.primal.length() == n &&
     all_finite_warm(warm_start.primal)
   if has_valid_primal {
     for j in 0..<n {
@@ -373,9 +447,11 @@ fn admm_solve_canonical(
     }
   }
 
-  let has_valid_con_duals = warm_start.con_duals.length() == can.m_con &&
+  let has_valid_con_duals = can.m_con > 0 &&
+    warm_start.con_duals.length() == can.m_con &&
     all_finite_warm(warm_start.con_duals)
-  let has_valid_var_duals = warm_start.var_duals.length() == n &&
+  let has_valid_var_duals = n > 0 &&
+    warm_start.var_duals.length() == n &&
     all_finite_warm(warm_start.var_duals)
   if has_valid_con_duals || has_valid_var_duals {
     for k in 0..<m_act {
@@ -443,9 +519,9 @@ fn admm_solve_canonical(
       let v_k = z_rel + rho_inv[k] * y_hat[k]
       let lk = ruiz.scaled_l[k]
       let uk = ruiz.scaled_u[k]
-      let (z_next, y_next) = if !is_neg_inf(lk) && v_k < lk {
+      let (z_next, y_next) = if has_lower[k] && v_k < lk {
         (lk, rho_vec[k] * (v_k - lk))
-      } else if !is_pos_inf(uk) && v_k > uk {
+      } else if has_upper[k] && v_k > uk {
         (uk, rho_vec[k] * (v_k - uk))
       } else {
         (v_k, 0.0)
@@ -592,24 +668,37 @@ fn admm_solve_canonical(
       }
 
       // Check 2: Dual Infeasibility / Unboundedness Certificate (recession ray delta_x)
-      if allow_unbounded {
+      if allow_unbounded && iter >= 10 {
         let dx_norm = vec_inf_norm(dx_unscaled)
-        if dx_norm > 1.0e-12 {
+        if !dx_norm.is_nan() && !dx_norm.is_inf() && dx_norm > 1.0e-12 {
           for j in 0..<n {
             bar_x[j] = dx_unscaled[j] / dx_norm
           }
           can.p_sym.matvec_into(bar_x, px_buf)
-          if vec_inf_norm(px_buf) <= config.eps_infeas {
-            let q_dot = vec_dot(can.q, bar_x)
+          let p_ker_cap = 1.0e-8 * (1.0 + p_max_abs)
+          let eff_p_ker_tol = if config.eps_infeas < p_ker_cap {
+            config.eps_infeas
+          } else {
+            p_ker_cap
+          }
+          let q_dot = vec_dot(can.q, bar_x)
+          let curv = vec_dot(bar_x, px_buf).abs()
+          if vec_inf_norm(px_buf) <= eff_p_ker_tol &&
+            curv <= 1.0e-12 * (1.0 + q_dot.abs()) {
             if q_dot < -config.eps_infeas {
               a_work.matvec_into(bar_x, ax_buf)
               let mut rec_ok = true
               for k in 0..<m_act {
-                if !is_pos_inf(u_work[k]) && ax_buf[k] > config.eps_infeas {
+                let row_tol = if a_row_norm[k] > 0.0 {
+                  config.eps_infeas * a_row_norm[k]
+                } else {
+                  config.eps_infeas
+                }
+                if has_upper[k] && ax_buf[k] > row_tol {
                   rec_ok = false
                   break
                 }
-                if !is_neg_inf(l_work[k]) && ax_buf[k] < -config.eps_infeas {
+                if has_lower[k] && ax_buf[k] < -row_tol {
                   rec_ok = false
                   break
                 }

@@ -60,6 +60,8 @@ pub fn solve_qp(QpModel, config? : QpConfig) -> QpSolution
 
 pub fn solve_qp_warm(QpModel, WarmStart, config? : QpConfig) -> QpSolution
 
+pub fn vec_all_finite(Array[Double]) -> Bool
+
 pub fn vec_dot(Array[Double], Array[Double]) -> Double
 
 pub fn vec_inf_norm(Array[Double]) -> Double

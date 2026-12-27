@@ -425,9 +425,10 @@ pub fn QdldlFactor::solve(
 
 ///|
 /// Exact Positive Semi-Definiteness (`P >= 0`) validator via Sylvester's Law of Inertia.
-/// Tests whether `P + shift * I_n` (`shift = tol * (1 + ||P||_max)`) admits an unregularized
-/// `L D L^T` factorization with all strictly positive pivots `D_k > 0`.
-/// Rejects both negative diagonal entries and off-diagonal indefinite saddle matrices.
+/// Symmetrically equilibrates `P` by `D_j = 1 / sqrt(max(1, col_max_j))` (preserving exact
+/// inertia while normalizing entry magnitudes to `<= 1`), rejects negative diagonals beyond
+/// per-row tolerance, and checks whether `D P D + tol * I_n` admits an unregularized `L D L^T`
+/// factorization with all strictly positive pivots `D_k > 0`.
 pub fn is_symmetric_psd(p_sym : CscMatrix, tol~ : Double = 1.0e-9) -> Bool {
   if p_sym.nrows != p_sym.ncols {
     return false
@@ -436,40 +437,57 @@ pub fn is_symmetric_psd(p_sym : CscMatrix, tol~ : Double = 1.0e-9) -> Bool {
   if n == 0 {
     return true
   }
-  let mut max_abs = 0.0
-  for v in p_sym.values {
-    let av = v.abs()
-    if av > max_abs {
-      max_abs = av
+  let col_max = Array::make(n, 0.0)
+  for j in 0..<n {
+    for p in p_sym.col_ptr[j]..<p_sym.col_ptr[j + 1] {
+      let r = p_sym.row_idx[p]
+      let v = p_sym.values[p]
+      if v.is_nan() || v.is_inf() {
+        return false
+      }
+      let av = v.abs()
+      if av > col_max[j] {
+        col_max[j] = av
+      }
+      if r >= 0 && r < n && av > col_max[r] {
+        col_max[r] = av
+      }
     }
   }
-  let shift = tol * (1.0 + max_abs)
+  let d_scale = Array::make(n, 1.0)
+  for j in 0..<n {
+    if col_max[j] > 1.0 {
+      d_scale[j] = 1.0 / col_max[j].sqrt()
+    }
+  }
   let p_upper = p_sym.to_upper_triangular()
 
-  // Build shifted upper-triangular matrix P_upper + shift * I_n
+  // Build symmetrically equilibrated shifted upper-triangular matrix D P_upper D + tol * I_n
   let col_ptr = Array::make(n + 1, 0)
   let row_idx : Array[Int32] = []
   let values : Array[Double] = []
   for j in 0..<n {
     col_ptr[j] = row_idx.length()
     let mut has_diag = false
+    let dj = d_scale[j]
     for p in p_upper.col_ptr[j]..<p_upper.col_ptr[j + 1] {
       let r = p_upper.row_idx[p]
+      let v = p_upper.values[p]
       if r < j {
         row_idx.push(r)
-        values.push(p_upper.values[p])
+        values.push(d_scale[r] * v * dj)
       } else if r == j {
-        if p_upper.values[p] < -shift {
+        if v < -tol * (1.0 + col_max[j]) {
           return false
         }
         row_idx.push(j)
-        values.push(p_upper.values[p] + shift)
+        values.push(dj * v * dj + tol)
         has_diag = true
       }
     }
     if !has_diag {
       row_idx.push(j)
-      values.push(shift)
+      values.push(tol)
     }
   }
   col_ptr[n] = row_idx.length()

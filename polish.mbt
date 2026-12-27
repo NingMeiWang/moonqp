@@ -6,6 +6,9 @@ fn eval_kkt_quality(
   x : Array[Double],
   y_full : Array[Double],
 ) -> (Double, Double, Double) {
+  if !vec_all_finite(x) || !vec_all_finite(y_full) {
+    return (pos_inf, pos_inf, pos_inf)
+  }
   let m_tot = can.a_full.nrows
   let ax = can.a_full.matvec(x)
   let mut r_prim = 0.0
@@ -59,9 +62,15 @@ fn eval_kkt_quality(
   let mut r_dual = 0.0
   for j in 0..<can.n {
     let rd = (px[j] + can.q[j] + aty[j]).abs()
+    if rd.is_nan() || rd.is_inf() {
+      return (pos_inf, pos_inf, pos_inf)
+    }
     if rd > r_dual {
       r_dual = rd
     }
+  }
+  if r_prim.is_nan() || r_prim.is_inf() || r_sc.is_nan() || r_sc.is_inf() {
+    return (pos_inf, pos_inf, pos_inf)
   }
   (r_prim, r_dual, r_sc)
 }
@@ -301,7 +310,10 @@ pub fn polish_solution(
 
     let (rp, rd, rsc) = eval_kkt_quality(can, x_cand, y_cand)
     let cand_err = rp + rd + rsc
-    if worst_sign_row == -1 && cand_err < best_err {
+    if worst_sign_row == -1 &&
+      !cand_err.is_nan() &&
+      !cand_err.is_inf() &&
+      cand_err < best_err {
       best_err = cand_err
       best_x = x_cand
       best_y = y_cand

@@ -16,5 +16,5 @@
 /// - Maros-Meszaros `.qps` benchmark parser & serializer (`qps.mbt`)
 /// - Industrial domain wrappers: Markowitz Portfolio, receding-horizon LTI-MPC (`shift_mpc_warm_start`), Kernel/Linear SVM, NNLS & Lasso (`applications.mbt`)
 pub fn version() -> String {
-  "0.1.0"
+  "0.1.2"
 }

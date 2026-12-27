@@ -339,16 +339,30 @@ pub fn CscMatrix::scale_left_right(
 }
 
 ///|
-/// Infinity norm `max_i |v_i|` of a dense vector.
+/// Infinity norm `max_i |v_i|` of a dense vector. Propagates `NaN` if any element is `NaN`.
 pub fn vec_inf_norm(v : Array[Double]) -> Double {
   let mut m = 0.0
   for x in v {
+    if x.is_nan() {
+      return x
+    }
     let a = x.abs()
     if a > m {
       m = a
     }
   }
   m
+}
+
+///|
+/// Returns true iff every entry of `v` is finite (neither `NaN` nor `+-Inf`).
+pub fn vec_all_finite(v : Array[Double]) -> Bool {
+  for x in v {
+    if x.is_nan() || x.is_inf() {
+      return false
+    }
+  }
+  true
 }
 
 ///|

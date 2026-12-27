@@ -45,7 +45,7 @@ fn get_json_num(obj : Map[String, Json], key : String) -> Double raise {
 
 ///|
 test "playground: version & HS21 preset solve_qps_json verified" {
-  assert_eq(@playground.moonqp_version(), "0.1.0")
+  assert_eq(@playground.moonqp_version(), "0.1.2")
   let hs21_qps = @playground.get_preset_qps("HS21")
   assert_true(hs21_qps.contains("NAME          HS21"))
   let out = parse_obj_for_test(@playground.solve_qps_json(hs21_qps))
@@ -65,6 +65,10 @@ test "playground: infeasible Farkas certificate via solve_qps_json" {
   let out = parse_obj_for_test(@playground.solve_qps_json(inf_qps))
   assert_json_true(out, "ok")
   assert_json_str(out, "status", "Infeasible")
+  match out.get("objective") {
+    Some(Null) => ()
+    _ => fail("Expected null objective on Infeasible QP")
+  }
   match out.get("certificate") {
     Some(Object(cert)) => {
       assert_json_str(cert, "kind", "farkas_infeasible")

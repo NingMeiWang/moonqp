@@ -9,7 +9,7 @@ const siteDir = path.resolve(__dirname, '..', '_site');
 
 async function verifyEngine(label, ex) {
   console.log(`\n[verify_playground] Verifying ${label}...`);
-  assert.equal(ex.moonqp_version(), '0.1.0');
+  assert.equal(ex.moonqp_version(), '0.1.2');
 
   // 1. Markowitz Efficient Frontier
   const mk = JSON.parse(
@@ -79,6 +79,7 @@ async function verifyEngine(label, ex) {
   const inf = JSON.parse(ex.solve_qps_json(ex.get_preset_qps('INFEASIBLE_FARKAS')));
   assert.equal(inf.ok, true);
   assert.equal(inf.status, 'Infeasible');
+  assert.equal(inf.objective, null);
   assert.equal(inf.certificate.valid, true);
   console.log(`  Farkas    PASS: status=${inf.status}, support=${inf.certificate.support_value.toFixed(4)}`);
 

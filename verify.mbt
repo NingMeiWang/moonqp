@@ -164,8 +164,19 @@ pub fn verify_qp(
 
   let q_scale = 1.0 + vec_inf_norm(can.q) + vec_inf_norm(px)
   let obj_scale = 1.0 + p_user.abs()
+  let all_finite = vec_all_finite(x) &&
+    vec_all_finite(y_full) &&
+    !sol.objective.is_nan() &&
+    !sol.objective.is_inf() &&
+    !r_prim.is_nan() &&
+    !r_dual.is_nan() &&
+    !sign_viol.is_nan() &&
+    !comp_viol.is_nan() &&
+    !gap.is_nan() &&
+    !obj_err.is_nan()
 
   let valid = sol.status == Optimal &&
+    all_finite &&
     is_cvx &&
     r_prim <= tol * (1.0 + vec_inf_norm(x)) &&
     r_dual <= tol * q_scale &&
@@ -226,7 +237,7 @@ pub fn verify_primal_infeasible_cert(
     ray[i] = delta_y[i]
   }
   let ray_norm = vec_inf_norm(ray)
-  if ray_norm <= 1.0e-12 {
+  if ray_norm.is_nan() || ray_norm.is_inf() || ray_norm <= 1.0e-12 {
     return {
       valid: false,
       direct_bound_contradiction: false,
@@ -264,7 +275,12 @@ pub fn verify_primal_infeasible_cert(
     }
   }
 
-  let valid = ker_res <= tol && inf_sign_viol <= tol && support < -tol
+  let valid = !ker_res.is_nan() &&
+    !inf_sign_viol.is_nan() &&
+    !support.is_nan() &&
+    ker_res <= tol &&
+    inf_sign_viol <= tol &&
+    support < -tol
   {
     valid,
     direct_bound_contradiction: false,
@@ -309,7 +325,7 @@ pub fn verify_unbounded_cert(
   }
 
   let ray_norm = vec_inf_norm(delta_x)
-  if ray_norm <= 1.0e-12 {
+  if ray_norm.is_nan() || ray_norm.is_inf() || ray_norm <= 1.0e-12 {
     return {
       valid: false,
       is_convex: is_cvx,
@@ -381,6 +397,9 @@ pub fn verify_unbounded_cert(
 
   let valid = is_cvx &&
     primal_ok &&
+    !hess_res.is_nan() &&
+    !rec_viol.is_nan() &&
+    !slope.is_nan() &&
     hess_res <= tol &&
     rec_viol <= tol &&
     slope < -tol
