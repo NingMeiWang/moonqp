@@ -57,6 +57,7 @@ In `mooncakes.io`, [`Freon793/moonopt`](https://mooncakes.io) provides Linear Pr
 | [`benchmarks/`](./benchmarks) | Maros-Mészáros `.qps` Regression Suite | Pure-MoonBit 18-case `.qps` benchmark collection (`HS21`..`HS118`, `LOTSCHD`, `S268`, `QAFIRO`, `CVXQP1/2/3_S`) & automated blackbox tests |
 | [`cmd/main`](./cmd/main) | Industrial Showcase Demo CLI | One-click runnable demo (`moon run cmd/main`) covering all 4 industrial domains, HS21, Farkas certificates, warm-starting, and AMD |
 | [`cmd/bench`](./cmd/bench) | Wave-2 Batch Regression & Ablation CLI | One-click reproducible Maros-Mészáros `.qps` regression, AMD vs Natural ordering, and Warm-Start vs Cold-Start ablation runner (`moon run cmd/bench`) |
+| [`examples/`](./examples) | Minimal Runnable Examples | Quickstart executable (`moon run examples/quickstart`) and standalone Maros-Mészáros [`hs21.qps`](./examples/hs21.qps) benchmark fixture |
 | [`playground/`](./playground) & [`web/`](./web) | Live Browser Wasm-GC / JS Playground | `foreign_library` `#export_name` bridge compiling to a ~216 KB `wasm-gc` binary (`use-js-builtin-string`) + JS ESM fallback, powering the zero-CDN interactive Playground at [`https://ningmeiwang.github.io/moonqp/`](https://ningmeiwang.github.io/moonqp/) |
 
 ---
@@ -65,7 +66,7 @@ In `mooncakes.io`, [`Freon793/moonopt`](https://mooncakes.io) provides Linear Pr
 
 ### Installation
 
-**Prerequisites**: MoonBit toolchain `>= 1.0.0-rc1` (verified on `moon 0.1.20261126` / `moonc v1.0.0-rc1`).
+**Prerequisites**: MoonBit toolchain `>= 1.0.0-rc3` (verified on `moon 0.1.20261218` / `moonc v1.0.0-rc3+59b6157b9`).
 
 ```bash
 # Install from mooncakes.io
@@ -79,21 +80,21 @@ cd moonqp
 ### Run Demos, Benchmarks & Cross-Target Verification
 
 ```bash
-# 1. Run all 54 blackbox unit, Maros-Meszaros .qps, roundtrip, AMD, warm-start, edge-case, and Playground bridge tests (0 warnings)
+# 1. Run all 56 blackbox unit, Maros-Meszaros .qps, roundtrip, AMD, warm-start, edge-case, Playground bridge, and README doc-tests (0 warnings)
 moon test --target wasm-gc
 moon test --target wasm
 moon test --target js
 
-# 2. Run the industrial showcase demo
+# 2. Run the minimal quickstart & industrial showcase demos
+moon run examples/quickstart
 moon run cmd/main
 
 # 3. Run the Wave-2 Maros-Meszaros .qps batch regression & AMD/Warm-Start ablation suite
 moon run cmd/bench
 
-# 4. Static check & build across targets (0 warnings, 0 errors)
-moon check --deny-warn --target wasm-gc
-moon check --deny-warn --target wasm
-moon check --deny-warn --target js
+# 4. Interface & formatting check + static check across targets (0 warnings, 0 errors)
+moon info && moon fmt
+moon check --deny-warn --target all
 moon build --target wasm-gc
 
 # 5. Build, verify & locally preview the interactive Wasm-GC / JS Playground
@@ -170,7 +171,7 @@ let factor_nat = @moonqp.QdldlFactor::new(p_upper, a_t, 1.0e-6, rho_inv, use_amd
 
 ## 5. Wave-2 Benchmark & Ablation Summary / 基准测试与消融实测
 
-Full 27-case regression tables, SciPy cross-verification, and root-cause analyses are documented in [`docs/BENCHMARK_REPORT.md`](./docs/BENCHMARK_REPORT.md). Reproduce all numbers via `moon run cmd/bench` and `moon test` (**54/54 tests passed, 0 warnings across `wasm-gc`, `wasm`, `js`**):
+Full 27-case regression tables, SciPy cross-verification, and root-cause analyses are documented in [`docs/BENCHMARK_REPORT.md`](./docs/BENCHMARK_REPORT.md). Reproduce all numbers via `moon run cmd/bench` and `moon test` (**56/56 tests passed, 0 warnings across `wasm-gc`, `wasm`, `js`**):
 
 ### 5.1 Maros-Mészáros `.qps` Batch Regression Highlights (18/18 PASS · 18/18 Polished · 18/18 Lossless Roundtrip)
 
@@ -237,7 +238,7 @@ Full 27-case regression tables, SciPy cross-verification, and root-cause analyse
 
 ### Release Notes
 
-- **`v0.1.1` (2026-12-25)**: Expanded regression coverage to **54/54** cross-target blackbox tests (`wasm-gc`, `wasm`, `js`) covering extreme multiscale Ruiz equilibration, rank-deficient equalities, Markowitz/MPC edge cases, and `Maximize` warm-start parity; updated `mooncakes.io` package metadata and installation docs.
+- **`v0.1.1` (2026-12-25)**: Expanded regression coverage to **56/56** cross-target blackbox & `README.mbt.md` doc-tests (`wasm-gc`, `wasm`, `js`), updated `.mbti` headers for `moonc v1.0.0-rc3+`, added `examples/quickstart`, and published to `mooncakes.io`.
 - **`v0.1.0` (2026-12-20)**: Initial `mooncakes.io` release of `NingMeiWang/moonqp` with OSQP ADMM, AMD-ordered QDLDL, Ruiz equilibration, active-set KKT polishing, Farkas/recession certificates, Maros-Mészáros `.qps` suite, 4 domain wrappers, and live Wasm-GC/JS Playground.
 
 ---

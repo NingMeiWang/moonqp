@@ -57,6 +57,7 @@ In `mooncakes.io`, [`Freon793/moonopt`](https://mooncakes.io) provides Linear Pr
 | [`benchmarks/`](./benchmarks) | Maros-Mészáros `.qps` Regression Suite | Pure-MoonBit 18-case `.qps` benchmark collection (`HS21`..`HS118`, `LOTSCHD`, `S268`, `QAFIRO`, `CVXQP1/2/3_S`) & automated blackbox tests |
 | [`cmd/main`](./cmd/main) | Industrial Showcase Demo CLI | One-click runnable demo (`moon run cmd/main`) covering all 4 industrial domains, HS21, Farkas certificates, warm-starting, and AMD |
 | [`cmd/bench`](./cmd/bench) | Wave-2 Batch Regression & Ablation CLI | One-click reproducible Maros-Mészáros `.qps` regression, AMD vs Natural ordering, and Warm-Start vs Cold-Start ablation runner (`moon run cmd/bench`) |
+| [`examples/`](./examples) | Minimal Runnable Examples | Quickstart executable (`moon run examples/quickstart`) and standalone Maros-Mészáros [`hs21.qps`](./examples/hs21.qps) benchmark fixture |
 | [`playground/`](./playground) & [`web/`](./web) | Live Browser Wasm-GC / JS Playground | `foreign_library` `#export_name` bridge compiling to a ~216 KB `wasm-gc` binary (`use-js-builtin-string`) + JS ESM fallback, powering the zero-CDN interactive Playground at [`https://ningmeiwang.github.io/moonqp/`](https://ningmeiwang.github.io/moonqp/) |
 
 ---
@@ -65,7 +66,7 @@ In `mooncakes.io`, [`Freon793/moonopt`](https://mooncakes.io) provides Linear Pr
 
 ### Installation
 
-**Prerequisites**: MoonBit toolchain `>= 1.0.0-rc1` (verified on `moon 0.1.20261126` / `moonc v1.0.0-rc1`).
+**Prerequisites**: MoonBit toolchain `>= 1.0.0-rc3` (verified on `moon 0.1.20261218` / `moonc v1.0.0-rc3+59b6157b9`).
 
 ```bash
 # Install from mooncakes.io
@@ -79,21 +80,21 @@ cd moonqp
 ### Run Demos, Benchmarks & Cross-Target Verification
 
 ```bash
-# 1. Run all 54 blackbox unit, Maros-Meszaros .qps, roundtrip, AMD, warm-start, edge-case, and Playground bridge tests (0 warnings)
+# 1. Run all 56 blackbox unit, Maros-Meszaros .qps, roundtrip, AMD, warm-start, edge-case, Playground bridge, and README doc-tests (0 warnings)
 moon test --target wasm-gc
 moon test --target wasm
 moon test --target js
 
-# 2. Run the industrial showcase demo
+# 2. Run the minimal quickstart & industrial showcase demos
+moon run examples/quickstart
 moon run cmd/main
 
 # 3. Run the Wave-2 Maros-Meszaros .qps batch regression & AMD/Warm-Start ablation suite
 moon run cmd/bench
 
-# 4. Static check & build across targets (0 warnings, 0 errors)
-moon check --deny-warn --target wasm-gc
-moon check --deny-warn --target wasm
-moon check --deny-warn --target js
+# 4. Interface & formatting check + static check across targets (0 warnings, 0 errors)
+moon info && moon fmt
+moon check --deny-warn --target all
 moon build --target wasm-gc
 
 # 5. Build, verify & locally preview the interactive Wasm-GC / JS Playground
@@ -104,45 +105,55 @@ python -m http.server -d _site 8080   # then open http://127.0.0.1:8080/
 
 ### Example 1: General Convex QP with Independent KKT & Strong Duality Verification
 
-```moonbit nocheck
-let m = @moonqp.QpModel::new(Minimize, name="osqp_demo")
-let x1 = m.add_var("x1", lb=0.0, ub=0.7, obj=1.0)
-let x2 = m.add_var("x2", lb=0.0, ub=0.7, obj=1.0)
-m.add_quad_term(x1, x1, 4.0)
-m.add_quad_term(x1, x2, 1.0)
-m.add_quad_term(x2, x2, 2.0)
-ignore(m.add_constraint("sum_one", [(x1, 1.0), (x2, 1.0)], Eq, 1.0))
+```mbt check
+///|
+test "solve canonical convex QP with KKT and strong duality verification" {
+  let m = @moonqp.QpModel::new(Minimize, name="osqp_demo")
+  let x1 = m.add_var("x1", lb=0.0, ub=0.7, obj=1.0)
+  let x2 = m.add_var("x2", lb=0.0, ub=0.7, obj=1.0)
+  m.add_quad_term(x1, x1, 4.0)
+  m.add_quad_term(x1, x2, 1.0)
+  m.add_quad_term(x2, x2, 2.0)
+  ignore(m.add_constraint("sum_one", [(x1, 1.0), (x2, 1.0)], Eq, 1.0))
 
-let sol = m.solve()
-let cert = @moonqp.verify_qp(m, sol, tol=1.0e-9)
-// sol.status == Optimal, sol.polished == true
-// x* = (0.3, 0.7), sol.objective == 1.88, cert.duality_gap < 1e-14, cert.valid == true
+  let sol = m.solve()
+  let cert = @moonqp.verify_qp(m, sol, tol=1.0e-9)
+  assert_eq(sol.status, @moonqp.Optimal)
+  assert_true(sol.polished)
+  assert_true(cert.valid)
+  assert_true((sol.objective - 1.88).abs() < 1.0e-10)
+  assert_true(cert.duality_gap < 1.0e-12)
+}
 ```
 
 ### Example 2: Robotics Discrete-Time LTI Model Predictive Control (MPC)
 
-```moonbit nocheck
+```mbt check
 ///|
-let spec : @moonqp.MpcSpec = {
-  a_mat: [[1.0, 0.2], [0.0, 1.0]],
-  b_mat: [[0.02], [0.2]],
-  q_diag: [10.0, 1.0],
-  r_diag: [0.1],
-  qf_diag: [25.0, 5.0],
-  horizon: 12,
-  x_init: [-2.0, 0.0],
-  x_ref: [0.0, 0.0],
-  x_min: [-3.0, -0.8],
-  x_max: [3.0, 0.8],
-  u_min: [-1.0],
-  u_max: [1.0],
-  u_prev: [0.0],
-  du_max: [0.6],
-}
+test "solve discrete-time robotics LTI-MPC with slew and actuator bounds" {
+  let spec : @moonqp.MpcSpec = {
+    a_mat: [[1.0, 0.2], [0.0, 1.0]],
+    b_mat: [[0.02], [0.2]],
+    q_diag: [10.0, 1.0],
+    r_diag: [0.1],
+    qf_diag: [25.0, 5.0],
+    horizon: 12,
+    x_init: [-2.0, 0.0],
+    x_ref: [0.0, 0.0],
+    x_min: [-3.0, -0.8],
+    x_max: [3.0, 0.8],
+    u_min: [-1.0],
+    u_max: [1.0],
+    u_prev: [0.0],
+    du_max: [0.6],
+  }
 
-///|
-let mpc = @moonqp.solve_lti_mpc(spec)
-// mpc.status == Optimal, mpc.first_control[0] == 0.6, mpc.duality_gap < 1e-13, mpc.verified == true
+  let mpc = @moonqp.solve_lti_mpc(spec)
+  assert_eq(mpc.status, @moonqp.Optimal)
+  assert_true(mpc.verified)
+  assert_true((mpc.first_control[0] - 0.6).abs() < 1.0e-6)
+  assert_true(mpc.duality_gap < 1.0e-12)
+}
 ```
 
 ### Example 3: Primal-Dual Warm-Starting & Receding-Horizon MPC Shift
@@ -197,7 +208,7 @@ let factor_nat = @moonqp.QdldlFactor::new(
 
 ## 5. Wave-2 Benchmark & Ablation Summary / 基准测试与消融实测
 
-Full 27-case regression tables, SciPy cross-verification, and root-cause analyses are documented in [`docs/BENCHMARK_REPORT.md`](./docs/BENCHMARK_REPORT.md). Reproduce all numbers via `moon run cmd/bench` and `moon test` (**54/54 tests passed, 0 warnings across `wasm-gc`, `wasm`, `js`**):
+Full 27-case regression tables, SciPy cross-verification, and root-cause analyses are documented in [`docs/BENCHMARK_REPORT.md`](./docs/BENCHMARK_REPORT.md). Reproduce all numbers via `moon run cmd/bench` and `moon test` (**56/56 tests passed, 0 warnings across `wasm-gc`, `wasm`, `js`**):
 
 ### 5.1 Maros-Mészáros `.qps` Batch Regression Highlights (18/18 PASS · 18/18 Polished · 18/18 Lossless Roundtrip)
 
@@ -245,7 +256,7 @@ Full 27-case regression tables, SciPy cross-verification, and root-cause analyse
 
 ## 6. Release Notes / 版本记录
 
-- **`v0.1.1` (2026-12-25)**: Added Wave-4 regression & edge-case tests (**54/54** passing across `wasm-gc`, `wasm`, `js`) covering extreme multiscale Ruiz equilibration (`1e8` vs `1e-4`), rank-deficient redundant equalities, Markowitz short-selling / infeasible-return / zero-risk LP limit, LTI-MPC non-zero reference tracking & infeasible tube detection, and box-only mixed bounds + concave `Maximize` warm-start exact repeat.
+- **`v0.1.1` (2026-12-25)**: Added Wave-4 regression & edge-case tests (**56/56** including `README.mbt.md` doc-tests across `wasm-gc`, `wasm`, `js`; regenerated `.mbti` headers and verified `moonc v1.0.0-rc3+` + `examples/quickstart`).
 - **`v0.1.0` (2026-12-20)**: Initial `mooncakes.io` release of `NingMeiWang/moonqp`.
 
 ---

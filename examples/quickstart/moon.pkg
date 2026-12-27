@@ -1,0 +1,5 @@
+import {
+  "NingMeiWang/moonqp",
+}
+
+pkgtype(kind: "executable")

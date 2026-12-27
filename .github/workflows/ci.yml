@@ -9,7 +9,7 @@ on:
 
 jobs:
   check-build-test:
-    name: MoonBit Check, Build, Test & Playground Verify (wasm-gc / wasm / js)
+    name: MoonBit Check, Format, Test & Playground Verify
     runs-on: ubuntu-latest
 
     steps:
@@ -28,29 +28,38 @@ jobs:
 
       - name: Verify MoonBit toolchain version
         run: |
-          moon version
+          moon version --all
           moonc -v
 
-      - name: Static check (zero warnings) across wasm-gc, wasm, js
+      - name: Verify generated .mbti and moon fmt stay clean
         run: |
-          moon check --deny-warn --target wasm-gc
-          moon check --deny-warn --target wasm
-          moon check --deny-warn --target js
+          moon info
+          moon fmt
+          git diff --exit-code
 
-      - name: Build artifacts across wasm-gc, wasm, js
+      - name: Static check (zero warnings) across all targets
+        run: moon check --deny-warn --target all
+
+      - name: Build artifacts across wasm-gc, wasm, js, native
         run: |
           moon build --target wasm-gc
           moon build --target wasm
           moon build --target js
+          moon build --target native cmd/main
+          moon build --target native examples/quickstart
 
-      - name: Run full test suite across wasm-gc, wasm, js
+      - name: Run full test suite across wasm-gc, wasm, js, native
         run: |
           moon test --target wasm-gc
+          moon test --target wasm-gc --release
           moon test --target wasm
           moon test --target js
+          moon test --target native -p NingMeiWang/moonqp
+          moon test --target native -p NingMeiWang/moonqp/benchmarks
 
-      - name: Smoke-run showcase demo & Wave-2 Maros-Meszaros benchmark suite
+      - name: Smoke-run examples, showcase demo & benchmark suite
         run: |
+          moon run examples/quickstart
           moon run cmd/main
           moon run cmd/bench
 
